@@ -39,7 +39,7 @@
 | Component Name | Primitive | Key Length | Quantum Resistance Assessment | Provenance / Location(s) |
 |---|---|---|---|---|
 | `TLS-1.3` | protocol | v1.3 | TLS 1.3 Transport (Enable hybrid X25519MLKEM768 via OpenSSL 3.5+) | First-Party Code (SAST/AST)<br>`config/nginx.conf:7` |
-| `X.509-Certificate` | certificate | X.509 | Review key length for Grover resistance | First-Party Code (SAST/AST)<br>`dashboard/lib/cert_manager.js:18`<br>`dashboard/lib/cert_manager.js:25`<br>`scripts/pki/check-cert.ps1:44`<br>`scripts/pki/watch-rotation.ps1:56` |
+| `X.509-Certificate` | certificate | X.509 | Review key length for Grover resistance | First-Party Code (SAST/AST)<br>`scripts/pki/watch-rotation.ps1:56`<br>`scripts/pki/check-cert.ps1:44`<br>`dashboard/lib/cert_manager.js:18`<br>`dashboard/lib/cert_manager.js:25` |
 
 ### ⚠️ Unassimilated Third-Party Binaries & Cryptographic Blind Spots
 
