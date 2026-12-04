@@ -16,8 +16,8 @@
 | Evaluation Layer | Coverage / Status | Audit Confidence Assessment |
 |---|---|---|
 | **First-Party Code (`src/`, `scripts/`)** | **100% Audited** (5 Crypto Primitive(s) Inventoried across Configuration (1), JavaScript (2), PowerShell (11), Shell (14)) | 🟢 **HIGH** (Direct AST & SAST verified) |
-| **Third-Party Supply Chain** | **85.7%** (18 of 21 dependencies cataloged) | 🟢 HIGH (Known profiles assimilated) |
-| **Overall Audit Confidence Score** | **86.4%** | 🟢 HIGH (3 unassimilated supply chain dependencies) |
+| **Third-Party Supply Chain** | **90.0%** (18 of 20 dependencies cataloged) | 🟢 HIGH (Known profiles assimilated) |
+| **Overall Audit Confidence Score** | **90.5%** | 🟢 HIGH (2 unassimilated supply chain dependencies) |
 
 | **System OS Inventory** | **Pending Update** | 🟡 **Warning** (Local OS crypto components not yet inventoried) |
 
@@ -47,9 +47,8 @@
 
 | Dependency Name | Version | Package URL (purl) | Status |
 |---|---|---|---|
-| `undici-types` | 8.13.0 | `pkg:npm/undici-types@8.13.0` | 🟡 Unassimilated (No upstream CBOM) |
+| `undici-types` | 8.13.1 | `pkg:npm/undici-types@8.13.1` | 🟡 Unassimilated (No upstream CBOM) |
 | `vaultpki-demo` | 1.1.0 | `pkg:npm/vaultpki-demo@1.1.0` | 🟡 Unassimilated (No upstream CBOM) |
-| `undici-types` | 8.7.0 | `pkg:npm/undici-types@8.7.0` | 🟡 Unassimilated (No upstream CBOM) |
 
 ### ⚛️ Post-Quantum Cryptography (PQC) Modernization Roadmap
 
