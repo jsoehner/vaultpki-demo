@@ -15,7 +15,7 @@
     "undici-types": "^8.13.1"
   },
   "devDependencies": {
-    "@types/node": "^26.1.1",
+    "@types/node": "^26.6.11",
     "puppeteer": "^25.3.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
