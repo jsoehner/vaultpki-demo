@@ -1,6 +1,6 @@
 ## 🛡️ Cryptographic Bill of Materials (CBOM) & PQC Migration Assessment
 
-**Format**: CycloneDX (v1.6) | **First-Party Code Crypto Assets**: 5 | **Total Tracked Crypto Assets**: 5
+**Format**: CycloneDX (v1.6) | **First-Party Code Crypto Assets**: 10 | **Total Tracked Crypto Assets**: 10
 
 ### 📊 Post-Quantum Migration Scorecard
 
@@ -8,16 +8,16 @@
 |---|---|---|
 | **Post-Quantum Ready (PQC)** | **1** | 🟢 Quantum-Resistant (NIST FIPS 203/204/205) |
 | **Quantum-Vulnerable (Backlog)** | **2** | 🔴 At Risk of 'Harvest Now, Decrypt Later' |
-| **Classical Symmetric / Digest** | **2** | 🟡 Classical Security (Requires AES-256 / SHA-256+) |
+| **Classical Symmetric / Digest** | **7** | 🟡 Classical Security (Requires AES-256 / SHA-256+) |
 | **Asymmetric PQC Migration Progress** | **33.3%** | (1 of 3 asymmetric/vulnerable primitives migrated) |
 
 ### 🎯 Cryptographic Supply Chain Coverage & Confidence
 
 | Evaluation Layer | Coverage / Status | Audit Confidence Assessment |
 |---|---|---|
-| **First-Party Code (`src/`, `scripts/`)** | **100% Audited** (5 Crypto Primitive(s) Inventoried across Configuration (1), JavaScript (2), PowerShell (11), Shell (14)) | 🟢 **HIGH** (Direct AST & SAST verified) |
-| **Third-Party Supply Chain** | **90.0%** (18 of 20 dependencies cataloged) | 🟢 HIGH (Known profiles assimilated) |
-| **Overall Audit Confidence Score** | **90.5%** | 🟢 HIGH (2 unassimilated supply chain dependencies) |
+| **First-Party Code (`src/`, `scripts/`)** | **100% Audited** (10 Crypto Primitive(s) Inventoried across Configuration (6), JavaScript (4), PowerShell (11), Shell (14)) | 🟢 **HIGH** (Direct AST & SAST verified) |
+| **Third-Party Supply Chain** | **90.5%** (19 of 21 dependencies cataloged) | 🟢 HIGH (Known profiles assimilated) |
+| **Overall Audit Confidence Score** | **90.9%** | 🟢 HIGH (2 unassimilated supply chain dependencies) |
 
 | **System OS Inventory** | **Pending Update** | 🟡 **Warning** (Local OS crypto components not yet inventoried) |
 
@@ -25,21 +25,26 @@
 
 | Component Name | Primitive | Key/Parameter Set | PQC Standard | Provenance / Location(s) |
 |---|---|---|---|---|
-| `ML-DSA-65` | signature | 65 | ML-DSA (FIPS 204) | First-Party Code (SAST/AST)<br>`config/vault-init.sh:79`<br>`config/vault-init.sh:81`<br>`config/vault-init.sh:111`<br>`config/vault-init.sh:140`<br>`scripts/pki/setup-pki.sh:60`<br>`scripts/pki/setup-pki.sh:62`<br>`scripts/pki/setup-pki.sh:91`<br>`scripts/pki/setup-pki.sh:123`<br>`scripts/pki/setup-pki.ps1:5`<br>`scripts/pki/setup-pki.ps1:79`<br>`scripts/pki/setup-pki.ps1:83`<br>`scripts/pki/setup-pki.ps1:112`<br>`scripts/pki/setup-pki.ps1:147` |
+| `ML-DSA-65` | signature | 65 | ML-DSA (FIPS 204) | First-Party Code (SAST/AST)<br>`config/vault-init.sh:85`<br>`config/vault-init.sh:87`<br>`config/vault-init.sh:117`<br>`config/vault-init.sh:146`<br>`scripts/pki/setup-pki.sh:67`<br>`scripts/pki/setup-pki.sh:69`<br>`scripts/pki/setup-pki.sh:98`<br>`scripts/pki/setup-pki.sh:130`<br>`scripts/pki/setup-pki.ps1:5`<br>`scripts/pki/setup-pki.ps1:79`<br>`scripts/pki/setup-pki.ps1:83`<br>`scripts/pki/setup-pki.ps1:112`<br>`scripts/pki/setup-pki.ps1:147` |
 
 ### ⚠️ Quantum-Vulnerable Assets & Remediation Plan
 
 | Component / Algorithm | Type / Primitive | Key Length / Curve | Recommended Target | Provenance / Context |
 |---|---|---|---|---|
-| **`RSA-2048`**<br><sub>RSA-2048</sub> | algorithm / signature | 2048 | **ML-KEM-768 / Kyber (FIPS 203)** | First-Party Code (SAST/AST)<br>`config/vault-init.sh:85`<br><sub><code>ttl=87600h key_type=rsa key_bits=4096</code></sub><br><br>`config/vault-init.sh:106`<br><sub><code>key_type=rsa key_bits=4096 > /tmp/intermediate.csr</code></sub><br><br>`config/vault-init.sh:133`<br><sub><code>max_ttl=8760h key_type=rsa key_bits=2048 \</code></sub><br><br>`scripts/pki/setup-pki.sh:66`<br><sub><code>ttl=87600h key_type=rsa key_bits=4096</code></sub><br><br>`scripts/pki/setup-pki.sh:86`<br><sub><code>key_type=rsa key_bits=4096 \| jq -r ".data.csr" > intermediate.csr</code></sub><br><br>`scripts/pki/setup-pki.sh:116`<br><sub><code>max_ttl=8760h key_type=rsa key_bits=2048 \</code></sub><br><br>`scripts/pki/setup-pki.ps1:87`<br><sub><code>ttl=87600h key_type=rsa key_bits=4096</code></sub><br><br>`scripts/pki/setup-pki.ps1:107`<br><sub><code>key_type=rsa key_bits=4096</code></sub><br><br>`scripts/pki/setup-pki.ps1:140`<br><sub><code>max_ttl=8760h key_type=rsa key_bits=2048 `</code></sub> |
+| **`RSA-2048`**<br><sub>RSA-2048</sub> | algorithm / signature | 2048 | **ML-KEM-768 / Kyber (FIPS 203)** | First-Party Code (SAST/AST)<br>`config/vault-init.sh:91`<br><sub><code>ttl=87600h key_type=rsa key_bits=4096</code></sub><br><br>`config/vault-init.sh:112`<br><sub><code>key_type=rsa key_bits=4096 > /tmp/intermediate.csr</code></sub><br><br>`config/vault-init.sh:139`<br><sub><code>max_ttl=8760h key_type=rsa key_bits=2048 \</code></sub><br><br>`config/nginx.conf:9`<br><sub><code>ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-P</code></sub><br><br>`scripts/pki/setup-pki.sh:73`<br><sub><code>ttl=87600h key_type=rsa key_bits=4096</code></sub><br><br>`scripts/pki/setup-pki.sh:93`<br><sub><code>key_type=rsa key_bits=4096 \| jq -r ".data.csr" > intermediate.csr</code></sub><br><br>`scripts/pki/setup-pki.sh:123`<br><sub><code>max_ttl=8760h key_type=rsa key_bits=2048 \</code></sub><br><br>`scripts/pki/setup-pki.ps1:87`<br><sub><code>ttl=87600h key_type=rsa key_bits=4096</code></sub><br><br>`scripts/pki/setup-pki.ps1:107`<br><sub><code>key_type=rsa key_bits=4096</code></sub><br><br>`scripts/pki/setup-pki.ps1:140`<br><sub><code>max_ttl=8760h key_type=rsa key_bits=2048 `</code></sub> |
 | **`RSA-4096`**<br><sub>RSA-4096</sub> | algorithm / signature | 4096 | **ML-KEM-768 / Kyber (FIPS 203)** | First-Party Code (SAST/AST)<br>`scripts/pki/setup-pki.ps1:6`<br><sub><code>graceful RSA-4096 fallback), signs intermediate certificates, creates PKI roles,</code></sub> |
 
 ### 🔒 Classical Symmetric & Digest Assets
 
 | Component Name | Primitive | Key Length | Quantum Resistance Assessment | Provenance / Location(s) |
 |---|---|---|---|---|
-| `TLS-1.3` | protocol | v1.3 | TLS 1.3 Transport (Enable hybrid X25519MLKEM768 via OpenSSL 3.5+) | First-Party Code (SAST/AST)<br>`config/nginx.conf:7` |
-| `X.509-Certificate` | certificate | X.509 | Review key length for Grover resistance | First-Party Code (SAST/AST)<br>`scripts/pki/watch-rotation.ps1:56`<br>`scripts/pki/check-cert.ps1:44`<br>`dashboard/lib/cert_manager.js:18`<br>`dashboard/lib/cert_manager.js:25` |
+| `TLS-1.3` | protocol | v1.3 | TLS 1.3 Transport (Enable hybrid X25519MLKEM768 via OpenSSL 3.5+) | First-Party Code (SAST/AST)<br>`config/nginx.conf:8` |
+| `AES-128-GCM` | ae | 128 | Legacy bit-length (Recommend 256-bit upgrade) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
+| `AES-256-GCM` | block-cipher | 256 | Quantum-Resistant (Grover's proof) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
+| `ChaCha20-Poly1305` | stream-cipher | 256 | Quantum-Resistant (Grover's proof) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
+| `SHA-384` | hash | 384 | Quantum-Resistant (Grover's proof) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
+| `CSPRNG-DRBG` | drbg | 256 | Quantum-Resistant CSPRNG (NIST SP 800-90A) | First-Party Code (SAST/AST)<br>`dashboard/server.js:13`<br>`dashboard/server.js:15` |
+| `X.509-Certificate` | certificate | X.509 | Review key length for Grover resistance | First-Party Code (SAST/AST)<br>`dashboard/lib/cert_manager.js:18`<br>`dashboard/lib/cert_manager.js:25`<br>`scripts/pki/check-cert.ps1:44`<br>`scripts/pki/watch-rotation.ps1:56` |
 
 ### ⚠️ Unassimilated Third-Party Binaries & Cryptographic Blind Spots
 
