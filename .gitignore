@@ -17,8 +17,6 @@ config/vault-keys.txt
 
 # Docker and environment
 .dockerenv
-.git
-.gitignore
 
 # SBOM & CBOM artifacts
 oss/

@@ -1,3 +1,5 @@
+const path = require('path');
+const os = require('os');
 const puppeteer = require('puppeteer');
 
 (async () => {
@@ -100,7 +102,7 @@ const puppeteer = require('puppeteer');
     }
 
     // 7. Capture a screenshot of the new UI state
-    const screenshotPath = '/Users/jsoehner/.gemini/antigravity-cli/brain/5eb3e8de-1fab-4305-90cb-f8c08405836d/dashboard_screenshot.png';
+    const screenshotPath = process.env.SCREENSHOT_PATH || path.join(os.tmpdir(), 'dashboard_screenshot.png');
     console.log(`Saving interactive state screenshot to ${screenshotPath}...`);
     await page.screenshot({ path: screenshotPath });
 

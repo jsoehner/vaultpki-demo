@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
+umask 077
 
 export VAULT_ADDR="http://vault:8200"
 
@@ -50,16 +51,21 @@ else
     UNSEAL_KEY=$(echo "$INIT_OUT" | grep "Unseal Key 1:" | awk '{print $NF}')
     ROOT_TOKEN=$(echo "$INIT_OUT" | grep "Initial Root Token:" | awk '{print $NF}')
 
-    # Log to stdout/stderr for user to capture, but we'll still write to a temp file for the script's logic
-    echo "--- VAULT INITIALIZATION DATA ---" 
-    echo "UNSEAL_KEY=$UNSEAL_KEY" 
-    echo "ROOT_TOKEN=$ROOT_TOKEN" 
-    echo "--------------------------------" 
+    # Avoid leaking root credentials to container logs or disk by default (CWE-312 / CWE-532)
+    if [ "${VAULT_DEMO_PRINT_KEYS:-false}" = "true" ]; then
+        echo "--- VAULT INITIALIZATION DATA (OPT-IN DEMO MODE) ---"
+        echo "UNSEAL_KEY=$UNSEAL_KEY"
+        echo "ROOT_TOKEN=$ROOT_TOKEN"
+        echo "----------------------------------------------------"
+    else
+        echo "Vault initialized. Root credentials suppressed from logs (set VAULT_DEMO_PRINT_KEYS=true for local debugging)."
+    fi
 
-    # Write to local file for script persistence (should be cleaned up or handled by the user)
-    echo "UNSEAL_KEY=$UNSEAL_KEY" > /vault/config/vault-keys.txt
-    echo "ROOT_TOKEN=$ROOT_TOKEN" >> /vault/config/vault-keys.txt
-    chmod 600 /vault/config/vault-keys.txt 2>/dev/null || true
+    # Persist keys only when explicitly requested, with owner-only permissions
+    if [ "${VAULT_PERSIST_KEYS:-false}" = "true" ]; then
+        printf 'UNSEAL_KEY=%s\nROOT_TOKEN=%s\n' "$UNSEAL_KEY" "$ROOT_TOKEN" > /vault/config/vault-keys.txt
+        chmod 600 /vault/config/vault-keys.txt 2>/dev/null || true
+    fi
 
     echo "Unsealing Vault..."
     vault operator unseal "$UNSEAL_KEY"
@@ -159,9 +165,13 @@ EOF
         token_max_ttl=4h \
         secret_id_num_uses=0
 
-    # Write role-id and secret-id
+    # Write role-id and secret-id with owner-only permissions
     vault read -field=role_id auth/approle/role/web-server-role/role-id > /vault/agent/roleid
     vault write -f -field=secret_id auth/approle/role/web-server-role/secret-id > /vault/agent/secretid
+    chmod 600 /vault/agent/roleid /vault/agent/secretid 2>/dev/null || true
+
+    # Clean up temporary artifacts
+    rm -f /tmp/intermediate.csr /tmp/intermediate.cert.pem /tmp/vault-root-err.log
 
     echo "PKI setup complete!"
 fi

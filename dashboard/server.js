@@ -1,28 +1,150 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { getCertDetails } = require('./lib/cert_manager');
 
 const PORT = process.env.PORT || 8080;
 const CERT_PATH = process.env.CERT_PATH || path.join(__dirname, 'certs', 'test.example.com.crt');
 const SIGNAL_FILE = path.join(__dirname, 'signal.txt');
-const API_KEY = process.env.DASHBOARD_API_KEY || 'default_secret_key_change_me';
+const MAX_SSE_CLIENTS = 50;
+
+// Never fall back to a hardcoded static credential (CWE-798)
+const API_KEY = process.env.DASHBOARD_API_KEY || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE_NAME = 'vaultpki_session';
+const SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
+
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+
+const ALLOWED_ORIGINS = [
+  `http://localhost:${PORT}`,
+  `http://127.0.0.1:${PORT}`,
+  'http://localhost',
+  'http://127.0.0.1',
+];
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "connect-src 'self'",
+    "img-src 'self' data:",
+    "frame-ancestors 'none'",
+  ].join('; '),
+};
 
 let rotationHistory = [];
 let lastSerial = null;
 let sseClients = [];
 
-function isAuthorized(req) {
-  if (!API_KEY) return true;
-  const authHeader = req.headers['authorization'];
-  const xApiKey = req.headers['x-api-key'];
-  if (authHeader && authHeader.startsWith('Bearer ') && authHeader.substring(7) === API_KEY) {
+/**
+ * Constant-time string comparison to mitigate timing attacks (CWE-208).
+ */
+function safeCompare(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) {
+    return false;
+  }
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Parses Cookie header into a key/value map.
+ */
+function parseCookies(cookieHeader) {
+  const cookies = Object.create(null);
+  if (!cookieHeader || typeof cookieHeader !== 'string') {
+    return cookies;
+  }
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const key = part.slice(0, idx).trim();
+      const val = part.slice(idx + 1).trim();
+      if (key) {
+        cookies[key] = val;
+      }
+    }
+  }
+  return cookies;
+}
+
+/**
+ * Verifies API key (Bearer / X-API-KEY) or same-origin HttpOnly session cookie.
+ * State-changing requests authenticated via cookie also require X-Requested-With header.
+ */
+function isAuthorized(req, options = {}) {
+  const apiKey = options.apiKey !== undefined ? options.apiKey : API_KEY;
+  const sessionToken = options.sessionToken !== undefined ? options.sessionToken : SESSION_TOKEN;
+  const requireCsrfHeader = Boolean(options.requireCsrfHeader);
+
+  if (!apiKey) {
+    return false;
+  }
+
+  const headers = req.headers || {};
+  const authHeader = headers['authorization'];
+  const xApiKey = headers['x-api-key'];
+
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    if (safeCompare(authHeader.slice(7), apiKey)) {
+      return true;
+    }
+  }
+
+  if (typeof xApiKey === 'string' && safeCompare(xApiKey, apiKey)) {
     return true;
   }
-  if (xApiKey && xApiKey === API_KEY) {
+
+  const cookies = parseCookies(headers['cookie']);
+  if (cookies[SESSION_COOKIE_NAME] && safeCompare(cookies[SESSION_COOKIE_NAME], sessionToken)) {
+    if (requireCsrfHeader) {
+      return headers['x-requested-with'] === 'VaultPKI-Dashboard';
+    }
     return true;
   }
+
   return false;
+}
+
+/**
+ * Safely resolves a request pathname inside the public directory (CWE-22).
+ * Returns null if the resolved path escapes safeBase or contains null bytes.
+ */
+function resolveStaticPath(requestPathname, safeBase = PUBLIC_DIR) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(requestPathname);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0')) {
+    return null;
+  }
+  const targetPath = decoded === '/' ? 'index.html' : (decoded.startsWith('/') ? decoded.slice(1) : decoded);
+  const resolvedBase = path.resolve(safeBase);
+  const filePath = path.resolve(resolvedBase, targetPath);
+
+  if (filePath !== resolvedBase && !filePath.startsWith(resolvedBase + path.sep)) {
+    return null;
+  }
+  return filePath;
+}
+
+function applySecurityHeaders(res) {
+  for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
+    res.setHeader(header, value);
+  }
 }
 
 // Initialize history
@@ -39,155 +161,209 @@ function initTracker() {
   }
 }
 
-// Watch cert file for changes
-const certDir = path.dirname(CERT_PATH);
-if (!fs.existsSync(certDir)) {
-  fs.mkdirSync(certDir, { recursive: true });
+function createAppServer(options = {}) {
+  const port = options.port || PORT;
+  const certPath = options.certPath || CERT_PATH;
+  const signalFile = options.signalFile || SIGNAL_FILE;
+  const apiKey = options.apiKey !== undefined ? options.apiKey : API_KEY;
+  const sessionToken = options.sessionToken !== undefined ? options.sessionToken : SESSION_TOKEN;
+  const allowedOrigins = options.allowedOrigins || [
+    `http://localhost:${port}`,
+    `http://127.0.0.1:${port}`,
+    'http://localhost',
+    'http://127.0.0.1',
+  ];
+
+  return http.createServer((req, res) => {
+    applySecurityHeaders(res);
+
+    const matchedOrigin = allowedOrigins.find(allowed => allowed === req.headers.origin);
+    if (matchedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', matchedOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-KEY, X-Requested-With');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    let pathname;
+    try {
+      pathname = new URL(req.url, 'http://localhost').pathname;
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('Bad Request');
+      return;
+    }
+
+    // API Rotate Endpoint - signals the worker
+    if (pathname === '/api/rotate' && req.method === 'POST') {
+      if (!isAuthorized(req, { apiKey, sessionToken, requireCsrfHeader: true })) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+        return;
+      }
+      try {
+        fs.writeFileSync(signalFile, 'RESTART', { mode: 0o600 });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, message: 'Restart signal sent to worker' }));
+      } catch (err) {
+        console.error('[Dashboard Backend] Failed to write signal file:', err);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Failed to signal worker' }));
+      }
+      return;
+    }
+
+    // API Status Endpoint
+    if (pathname === '/api/status' && req.method === 'GET') {
+      if (!isAuthorized(req, { apiKey, sessionToken })) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+        return;
+      }
+      const certs = getCertDetails(certPath);
+      rotationHistory.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        certs: certs || [],
+        history: rotationHistory,
+        systemTime: new Date().toISOString(),
+      }));
+      return;
+    }
+
+    // SSE Stream Endpoint
+    if (pathname === '/api/stream' && req.method === 'GET') {
+      if (!isAuthorized(req, { apiKey, sessionToken })) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+        return;
+      }
+      if (sseClients.length >= MAX_SSE_CLIENTS) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Too many active stream connections' }));
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      });
+      res.write('\n');
+      sseClients.push(res);
+
+      req.on('close', () => {
+        sseClients = sseClients.filter(c => c !== res);
+      });
+      return;
+    }
+
+    // Only allow GET/HEAD for static assets
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    // Serve Static Frontend Files
+    const filePath = resolveStaticPath(pathname, PUBLIC_DIR);
+    if (!filePath) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Forbidden');
+      return;
+    }
+
+    const ext = path.extname(filePath);
+    let contentType = 'text/html; charset=utf-8';
+    if (ext === '.css') contentType = 'text/css; charset=utf-8';
+    else if (ext === '.js') contentType = 'application/javascript; charset=utf-8';
+    else if (ext === '.json') contentType = 'application/json; charset=utf-8';
+    else if (ext === '.svg') contentType = 'image/svg+xml';
+    else if (ext === '.png') contentType = 'image/png';
+
+    fs.readFile(filePath, (err, content) => {
+      if (err) {
+        if (err.code === 'ENOENT' || err.code === 'EISDIR') {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Not Found');
+        } else {
+          res.writeHead(500, { 'Content-Type': 'text/plain' });
+          res.end('Internal Server Error');
+        }
+      } else {
+        const headers = { 'Content-Type': contentType };
+        if (pathname === '/' || pathname === '/index.html') {
+          headers['Set-Cookie'] = `${SESSION_COOKIE_NAME}=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`;
+        }
+        res.writeHead(200, headers);
+        res.end(req.method === 'HEAD' ? undefined : content);
+      }
+    });
+  });
 }
 
-fs.watch(certDir, (eventType, filename) => {
-  if (filename === path.basename(CERT_PATH)) {
-    setTimeout(() => {
-      const certs = getCertDetails(CERT_PATH);
-      if (certs && certs.length > 0) {
-        const leaf = certs[0];
-        if (leaf.serialNumber !== lastSerial) {
-          lastSerial = leaf.serialNumber;
-          const entry = {
-            timestamp: new Date().toISOString(),
-            serialNumber: lastSerial,
-            validFrom: leaf.validFrom,
-            validTo: leaf.validTo,
-          };
-          rotationHistory.unshift(entry);
-          if (rotationHistory.length > 50) {
-            rotationHistory.pop();
+function startCertWatcher() {
+  const certDir = path.dirname(CERT_PATH);
+  if (!fs.existsSync(certDir)) {
+    fs.mkdirSync(certDir, { recursive: true });
+  }
+
+  return fs.watch(certDir, (eventType, filename) => {
+    if (filename === path.basename(CERT_PATH)) {
+      setTimeout(() => {
+        const certs = getCertDetails(CERT_PATH);
+        if (certs && certs.length > 0) {
+          const leaf = certs[0];
+          if (leaf.serialNumber !== lastSerial) {
+            lastSerial = leaf.serialNumber;
+            const entry = {
+              timestamp: new Date().toISOString(),
+              serialNumber: lastSerial,
+              validFrom: leaf.validFrom,
+              validTo: leaf.validTo,
+            };
+            rotationHistory.unshift(entry);
+            if (rotationHistory.length > 50) {
+              rotationHistory.pop();
+            }
+
+            const data = JSON.stringify({ type: 'rotation', certs, history: rotationHistory });
+            sseClients.forEach(client => {
+              client.write(`data: ${data}\n\n`);
+            });
+            console.log(`[Dashboard Backend] Certificate rotated! New Serial: ${lastSerial}`);
           }
-          
-          const data = JSON.stringify({ type: 'rotation', certs, history: rotationHistory });
-          sseClients.forEach(client => {
-            client.write(`data: ${data}\n\n`);
-          });
-          console.log(`[Dashboard Backend] Certificate rotated! New Serial: ${lastSerial}`);
         }
-      }
-    }, 100);
-  }
-});
-
-const ALLOWED_ORIGINS = [
-  `http://localhost:${PORT}`,
-  `http://127.0.0.1:${PORT}`,
-  'http://localhost',
-  'http://127.0.0.1',
-];
-
-// Create HTTP server
-const server = http.createServer((req, res) => {
-  const matchedOrigin = ALLOWED_ORIGINS.find(allowed => allowed === req.headers.origin);
-  if (matchedOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', matchedOrigin);
-    res.setHeader('Vary', 'Origin');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-KEY');
-
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204);
-    res.end();
-    return;
-  }
-
-  // API Rotate Endpoint - signals the worker
-  if (req.url === '/api/rotate' && req.method === 'POST') {
-    if (!isAuthorized(req)) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
-      return;
-    }
-    try {
-      fs.writeFileSync(SIGNAL_FILE, 'RESTART');
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, message: 'Restart signal sent to worker' }));
-    } catch (err) {
-      console.error('[Dashboard Backend] Failed to write signal file:', err);
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, error: 'Failed to signal worker' }));
-    }
-    return;
-  }
-
-  // API Status Endpoint
-  if (req.url === '/api/status') {
-    if (!isAuthorized(req)) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
-      return;
-    }
-    const certs = getCertDetails(CERT_PATH);
-    rotationHistory.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
-      certs: certs || [],
-      history: rotationHistory,
-      systemTime: new Date().toISOString()
-    }));
-    return;
-  }
-
-  // SSE Stream Endpoint
-  if (req.url === '/api/stream') {
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-    });
-    res.write('\n');
-    sseClients.push(res);
-
-    req.on('close', () => {
-      sseClients = sseClients.filter(c => c !== res);
-    });
-    return;
-  }
-
-  // Serve Static Frontend Files
-  const safeBase = path.resolve(__dirname, 'public');
-  const targetPath = req.url === '/' ? 'index.html' : (req.url.startsWith('/') ? req.url.substring(1) : req.url);
-  const filePath = path.resolve(safeBase, targetPath);
-  
-  if (!filePath.startsWith(safeBase)) {
-    res.writeHead(403);
-    res.end('Forbidden');
-    return;
-  }
-
-  const ext = path.extname(filePath);
-  let contentType = 'text/html';
-  if (ext === '.css') contentType = 'text/css';
-  else if (ext === '.js') contentType = 'application/javascript';
-  else if (ext === '.json') contentType = 'application/json';
-  else if (ext === '.svg') contentType = 'image/svg+xml';
-  else if (ext === '.png') contentType = 'image/png';
-
-  fs.readFile(filePath, (err, content) => {
-    if (err) {
-      if (err.code === 'ENOENT') {
-        res.writeHead(404, { 'Content-Type': 'text/plain' });
-        res.end('Not Found');
-      } else {
-        res.writeHead(500, { 'Content-Type': 'text/plain' });
-        res.end('Internal Server Error');
-      }
-    } else {
-      res.writeHead(200, { 'Content-Type': contentType });
-      res.end(content);
+      }, 100);
     }
   });
-});
+}
 
-initTracker();
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[Dashboard Backend] Running on http://0.0.0.0:${PORT}`);
-  console.log(`[Dashboard Backend] Monitoring path: ${CERT_PATH}`);
-});
+if (require.main === module) {
+  initTracker();
+  startCertWatcher();
+  const server = createAppServer();
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Dashboard Backend] Running on http://0.0.0.0:${PORT}`);
+    console.log(`[Dashboard Backend] Monitoring path: ${CERT_PATH}`);
+    if (!process.env.DASHBOARD_API_KEY) {
+      console.log('[Dashboard Backend] Ephemeral API key generated for this session (set DASHBOARD_API_KEY to configure explicitly).');
+    }
+  });
+}
+
+module.exports = {
+  safeCompare,
+  parseCookies,
+  isAuthorized,
+  resolveStaticPath,
+  createAppServer,
+  SECURITY_HEADERS,
+  ALLOWED_ORIGINS,
+  SESSION_COOKIE_NAME,
+};

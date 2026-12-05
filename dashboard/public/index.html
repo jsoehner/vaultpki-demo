@@ -42,7 +42,7 @@
         <span class="info-badge">Click nodes for details</span>
       </div>
       <div class="chain-flow">
-        <div class="chain-node root-node" id="root-ca-card" onclick="toggleDetails('root-details')">
+        <div class="chain-node root-node" id="root-ca-card">
           <div class="node-badge">Root CA</div>
           <h3 id="root-cn">Loading Root CA...</h3>
           <div class="node-meta">
@@ -60,7 +60,7 @@
           <div class="connector-line"></div>
           <div class="connector-arrow">▼</div>
         </div>
-        <div class="chain-node intermediate-node" id="int-ca-card" onclick="toggleDetails('int-details')">
+        <div class="chain-node intermediate-node" id="int-ca-card">
           <div class="node-badge">Intermediate CA</div>
           <h3 id="int-cn">Loading Intermediate...</h3>
           <div class="node-meta">
@@ -78,7 +78,7 @@
           <div class="connector-line"></div>
           <div class="connector-arrow">▼</div>
         </div>
-        <div class="chain-node leaf-node active-node" id="leaf-cert-card" onclick="toggleDetails('leaf-details')">
+        <div class="chain-node leaf-node active-node" id="leaf-cert-card">
           <div class="node-badge">Leaf Certificate</div>
           <h3 id="leaf-cn">test.example.com</h3>
           <div class="node-meta">
@@ -127,7 +127,7 @@
         </div>
       </div>
       <div class="action-area">
-        <button id="rotate-btn" class="rotate-button" onclick="triggerRotation()">
+        <button id="rotate-btn" class="rotate-button" type="button">
           <span class="btn-spinner" id="btn-spinner"></span>
           <span class="btn-text" id="btn-text">⚡ Force Instant Rotation</span>
         </button>

@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=alpine:latest
+ARG BASE_IMAGE=alpine:3.21
 FROM ${BASE_IMAGE}
 
 # Upgrade existing packages to patch vulnerabilities and install necessary utilities

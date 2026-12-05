@@ -55,10 +55,11 @@ async function triggerRotation() {
   text.textContent = ' Rotating...';
 
   try {
-    const res = await fetch('/api/rotate', { 
+    const res = await fetch('/api/rotate', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
-        'X-API-KEY': 'default_secret_key_change_me'
+        'X-Requested-With': 'VaultPKI-Dashboard'
       }
     });
     const data = await res.json();
@@ -138,24 +139,45 @@ function renderDashboard() {
   const countSpan = document.getElementById('rotation-count');
   
   if (rotationHistory.length === 0) {
-    logList.innerHTML = '<div class="log-placeholder">Waiting for rotation events...</div>';
+    logList.textContent = '';
+    const placeholder = document.createElement('div');
+    placeholder.className = 'log-placeholder';
+    placeholder.textContent = 'Waiting for rotation events...';
+    logList.appendChild(placeholder);
     countSpan.textContent = '0 rotations tracked';
   } else {
     // Explicitly sort descending by timestamp to ensure most recent is at the top
     const sortedHistory = [...rotationHistory].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
     countSpan.textContent = `${sortedHistory.length} rotation${sortedHistory.length > 1 ? 's' : ''} tracked`;
-    logList.innerHTML = sortedHistory.map(log => {
+    logList.textContent = '';
+    sortedHistory.forEach(log => {
       const time = new Date(log.timestamp).toLocaleTimeString();
-      return `
-        <div class="log-item">
-          <div class="log-left">
-            <span class="log-icon-badge">ROTATE</span>
-            <span class="log-time">${time}</span>
-          </div>
-          <div class="log-serial">Serial: ${formatSerial(log.serialNumber)}</div>
-        </div>
-      `;
-    }).join('');
+
+      const item = document.createElement('div');
+      item.className = 'log-item';
+
+      const left = document.createElement('div');
+      left.className = 'log-left';
+
+      const badge = document.createElement('span');
+      badge.className = 'log-icon-badge';
+      badge.textContent = 'ROTATE';
+
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'log-time';
+      timeSpan.textContent = time;
+
+      left.appendChild(badge);
+      left.appendChild(timeSpan);
+
+      const serialDiv = document.createElement('div');
+      serialDiv.className = 'log-serial';
+      serialDiv.textContent = `Serial: ${formatSerial(log.serialNumber)}`;
+
+      item.appendChild(left);
+      item.appendChild(serialDiv);
+      logList.appendChild(item);
+    });
   }
 }
 
@@ -195,8 +217,9 @@ function startCountdown() {
 async function loadStatus() {
   try {
     const res = await fetch('/api/status', {
+      credentials: 'same-origin',
       headers: {
-        'X-API-KEY': 'default_secret_key_change_me'
+        'X-Requested-With': 'VaultPKI-Dashboard'
       }
     });
     const data = await res.json();
@@ -258,6 +281,11 @@ function connectSSE() {
 
 // App Bootstrap
 window.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('root-ca-card')?.addEventListener('click', () => toggleDetails('root-details'));
+  document.getElementById('int-ca-card')?.addEventListener('click', () => toggleDetails('int-details'));
+  document.getElementById('leaf-cert-card')?.addEventListener('click', () => toggleDetails('leaf-details'));
+  document.getElementById('rotate-btn')?.addEventListener('click', triggerRotation);
+
   loadStatus();
   connectSSE();
 });

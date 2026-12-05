@@ -15,3 +15,4 @@ This directory documents the key architectural decisions made in the Vault PKI D
 | [ADR-009](0009-security-hardening-and-trusted-repo-migration.md) | Security Hardening and Trusted Repository Migration | Accepted | 2026-11-15 |
 | [ADR-010](0010-cross-platform-powershell-orchestration.md) | Cross-Platform Windows PowerShell Orchestration | Accepted | 2026-11-15 |
 | [ADR-012](0012-worker-isolation-policy.md) | Worker Isolation Policy | Accepted | 2026-09-05 |
+| [ADR-013](0013-security-remediation-and-defense-in-depth.md) | Application Security Remediation and Defense-in-Depth Hardening | Accepted | 2026-12-05 |

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+umask 077
 
 # Ensure dependencies are available (like jq)
 if ! command -v jq &> /dev/null; then
@@ -23,9 +24,13 @@ if echo "$STATUS" | grep -q '"initialized": true'; then
     fi
 
     if [ -n "$KEYS_FILE" ]; then
-        source "$KEYS_FILE"
-        echo "Unsealing..."
-        docker exec vault-pki-demo vault operator unseal "$UNSEAL_KEY" || true
+        UNSEAL_KEY=$(grep -m1 '^UNSEAL_KEY=' "$KEYS_FILE" | cut -d'=' -f2- | tr -d '\r')
+        if [ -n "$UNSEAL_KEY" ]; then
+            echo "Unsealing..."
+            docker exec vault-pki-demo vault operator unseal "$UNSEAL_KEY" || true
+        else
+            echo "UNSEAL_KEY not found in $KEYS_FILE. Please unseal manually."
+        fi
     else
         echo "Please unseal manually."
     fi
@@ -37,8 +42,10 @@ INIT_JSON=$(docker exec vault-pki-demo vault operator init -key-shares=1 -key-th
 UNSEAL_KEY=$(echo "$INIT_JSON" | jq -r .unseal_keys_b64[0])
 ROOT_TOKEN=$(echo "$INIT_JSON" | jq -r .root_token)
 
-echo "UNSEAL_KEY=$UNSEAL_KEY" > config/vault-keys.txt
-echo "ROOT_TOKEN=$ROOT_TOKEN" >> config/vault-keys.txt
+if [ "${VAULT_PERSIST_KEYS:-false}" = "true" ]; then
+    printf 'UNSEAL_KEY=%s\nROOT_TOKEN=%s\n' "$UNSEAL_KEY" "$ROOT_TOKEN" > config/vault-keys.txt
+    chmod 600 config/vault-keys.txt
+fi
 
 echo "Unsealing Vault..."
 docker exec vault-pki-demo vault operator unseal "$UNSEAL_KEY"
@@ -145,5 +152,8 @@ docker exec vault-pki-demo vault write auth/approle/role/web-server-role \
 mkdir -p ./agent
 docker exec vault-pki-demo vault read -format=json auth/approle/role/web-server-role/role-id | jq -r .data.role_id > ./agent/roleid
 docker exec vault-pki-demo vault write -format=json -f auth/approle/role/web-server-role/secret-id | jq -r .data.secret_id > ./agent/secretid
+chmod 600 ./agent/roleid ./agent/secretid
+
+rm -f intermediate.csr intermediate.cert.pem /tmp/setup-root-err.log
 
 echo "Setup complete! You can issue certificates now."

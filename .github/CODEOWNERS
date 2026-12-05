@@ -1,0 +1,8 @@
+# Security-sensitive paths require review by repository maintainers
+/dashboard/ @jsoehner
+/config/ @jsoehner
+/Dockerfile @jsoehner
+/docker-compose.yml @jsoehner
+/.github/workflows/ @jsoehner
+/docs/decisions/ @jsoehner
+/docs/security/ @jsoehner
