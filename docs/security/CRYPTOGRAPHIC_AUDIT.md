@@ -16,8 +16,8 @@
 | Evaluation Layer | Coverage / Status | Audit Confidence Assessment |
 |---|---|---|
 | **First-Party Code (`src/`, `scripts/`)** | **100% Audited** (10 Crypto Primitive(s) Inventoried across Configuration (6), JavaScript (4), PowerShell (11), Shell (14)) | 🟢 **HIGH** (Direct AST & SAST verified) |
-| **Third-Party Supply Chain** | **90.5%** (19 of 21 dependencies cataloged) | 🟢 HIGH (Known profiles assimilated) |
-| **Overall Audit Confidence Score** | **90.9%** | 🟢 HIGH (2 unassimilated supply chain dependencies) |
+| **Third-Party Supply Chain** | **86.4%** (19 of 22 dependencies cataloged) | 🟢 HIGH (Known profiles assimilated) |
+| **Overall Audit Confidence Score** | **87.0%** | 🟢 HIGH (3 unassimilated supply chain dependencies) |
 
 | **System OS Inventory** | **Pending Update** | 🟡 **Warning** (Local OS crypto components not yet inventoried) |
 
@@ -52,6 +52,7 @@
 
 | Dependency Name | Version | Package URL (purl) | Status |
 |---|---|---|---|
+| `dependabot/fetch-metadata` | v3.1.0 | `pkg:github/dependabot/fetch-metadata@v3.1.0` | 🟡 Unassimilated (No upstream CBOM) |
 | `undici-types` | 8.13.1 | `pkg:npm/undici-types@8.13.1` | 🟡 Unassimilated (No upstream CBOM) |
 | `vaultpki-demo` | 1.1.0 | `pkg:npm/vaultpki-demo@1.1.0` | 🟡 Unassimilated (No upstream CBOM) |
 
