@@ -43,8 +43,8 @@
 | `AES-256-GCM` | block-cipher | 256 | Quantum-Resistant (Grover's proof) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
 | `ChaCha20-Poly1305` | stream-cipher | 256 | Quantum-Resistant (Grover's proof) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
 | `SHA-384` | hash | 384 | Quantum-Resistant (Grover's proof) | First-Party Code (SAST/AST)<br>`config/nginx.conf:9` |
+| `X.509-Certificate` | certificate | X.509 | Review key length for Grover resistance | First-Party Code (SAST/AST)<br>`scripts/pki/watch-rotation.ps1:56`<br>`scripts/pki/check-cert.ps1:44`<br>`dashboard/lib/cert_manager.js:18`<br>`dashboard/lib/cert_manager.js:25` |
 | `CSPRNG-DRBG` | drbg | 256 | Quantum-Resistant CSPRNG (NIST SP 800-90A) | First-Party Code (SAST/AST)<br>`dashboard/server.js:13`<br>`dashboard/server.js:15` |
-| `X.509-Certificate` | certificate | X.509 | Review key length for Grover resistance | First-Party Code (SAST/AST)<br>`dashboard/lib/cert_manager.js:18`<br>`dashboard/lib/cert_manager.js:25`<br>`scripts/pki/check-cert.ps1:44`<br>`scripts/pki/watch-rotation.ps1:56` |
 
 ### ⚠️ Unassimilated Third-Party Binaries & Cryptographic Blind Spots
 
