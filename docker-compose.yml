@@ -53,7 +53,7 @@ services:
       vault-init:
         condition: service_completed_successfully
     pid: "service:nginx"
-    user: "1001:1001"
+    user: "100:1000"
     security_opt:
       - no-new-privileges:true
     volumes:

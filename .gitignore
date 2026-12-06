@@ -30,3 +30,4 @@ semgrep_audit_results.json
 scripts_backup/
 dashboard/signal.txt
 piolium/
+security-scan/
