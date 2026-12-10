@@ -15,13 +15,19 @@ A robust, scalable demonstration of automated **Public Key Infrastructure (PKI)*
 1. **Run the orchestrator**:
    - **Linux / macOS**:
      ```bash
-     ./run_demo.sh
+     ./run_demo.sh              # Interactive (asks if you have an external Root HSM; default: No)
+     ./run_demo.sh --internal   # Zero-HSM default (non-interactive / CI)
+     ./run_demo.sh --hsm        # External Identiv SmartCard-HSM Root CA ceremony
      ```
    - **Windows (PowerShell)**:
      ```powershell
-     .\run_demo.ps1
+     .\run_demo.ps1             # Interactive (asks if you have an external Root HSM; default: No)
+     .\run_demo.ps1 -Internal   # Zero-HSM default (non-interactive / CI)
+     .\run_demo.ps1 -Hsm        # External Identiv SmartCard-HSM Root CA ceremony
      ```
-   This stops any existing stack, starts the services, automatically initializes/unseals Vault (with a graceful fallback to RSA if post-quantum ML-DSA-65 keys are unsupported), and waits for the PKI trust chain setup to complete.
+   On launch (and on every subsequent run), the orchestrator asks whether you have an **existing external Root HSM** (such as an Identiv `uTrust Token Flex` / `SmartCard-HSM`) you would like to use. Users without an HSM simply press Enter (`N`) to run the standard internal Vault Root CA demo (ML-DSA-65 with RSA-4096 fallback).
+
+   When **External HSM Mode** is chosen, Vault **never creates a `pki/` Root CA mount** and never touches the Root private key. Instead, Vault exports an Intermediate CA CSR (`pki_int/`), the host ceremony script signs it directly on the Identiv SmartCard-HSM (ECC P-384, `CA:TRUE`, `pathLen=0`) with your physical PIN, imports the signed bundle into Vault, and prompts you to **unplug the HSM**. Vault then continues rotating 1-minute NGINX leaf certificates while remaining cryptographically unable to reissue the Root CA without operator presence.
 
 2. **Check the Live Dashboard**:
    Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to view the live trust chain and real-time rotation monitoring.
@@ -43,7 +49,10 @@ A robust, scalable demonstration of automated **Public Key Infrastructure (PKI)*
 
 | Command / Run Tool | Scope | Description |
 |--------------------|-------|-------------|
-| `./run_demo.sh` / `.\run_demo.ps1` | Orchestration | Starts the stack, initializes Vault with fallback support, and prints health status |
+| `./run_demo.sh` / `.\run_demo.ps1` | Orchestration | Starts the stack, prompts for optional External Root HSM vs. internal Root CA, and prints health status |
+| `./scripts/hsm/init-hsm-root.sh` / `.\scripts\hsm\Init-HsmRoot.ps1` | External HSM | One-time ceremony to generate a non-exportable ECC P-384 Root CA on an Identiv SmartCard-HSM |
+| `./scripts/hsm/sign-intermediate-hsm.sh` / `.\scripts\hsm\Sign-IntermediateHsm.ps1` | External HSM | Interactive ceremony to sign Vault's `pki_int/` Intermediate CSR using the Identiv SmartCard-HSM |
+| `./scripts/hsm/generate-root-crl-hsm.sh` / `.\scripts\hsm\Generate-RootCrlHsm.ps1` | External HSM | Issues or renews a 180-day signed Root CA CRL directly from the Identiv SmartCard-HSM |
 | `docker-compose up -d` | Docker Stack | Starts all services (Vault, NGINX, Vault Agent, Vault Init, Dashboard, Worker) |
 | `docker-compose down` | Docker Stack | Stops and cleans up all active container resources |
 | `./scripts/pki/setup-pki.sh` / `.\scripts\pki\setup-pki.ps1` | Shell / PowerShell | Manual wrapper for PKI configuration (fallback/alternative to `vault-init`) |
@@ -101,20 +110,13 @@ The demo environment consists of the following components:
 8. **Hamming Distance Utility**: Standalone Python module for validation logic (see [ADR-004](file://docs/decisions/0004-hamming-distance-python-utility.md)).
 9. **Automated UI Test Suite**: Puppeteer-based headless browser tests to verify UI responsiveness and SSE rotation triggers (see [ADR-005](file://docs/decisions/0005-interactive-rotation-and-puppeteer-testing.md)).
 
-For in-depth architectural choices, context, and consequences, consult our Architecture Decision Records:
-- [ADR-001: Automated Vault PKI Initialization](file://docs/decisions/0001-automated-vault-initialization.md)
-- [ADR-002: Real-time PKI and Certificate Rotation Dashboard](file://docs/decisions/0002-real-time-pki-dashboard.md)
-- [ADR-003: TypeScript and Package Configuration](file://docs/decisions/0003-typescript-and-package-setup.md)
-- [ADR-004: Hamming Distance Python Utility](file://docs/decisions/0004-hamming-distance-python-utility.md)
-- [ADR-005: Interactive Certificate Rotation and Puppeteer UI Testing](file://docs/decisions/0005-interactive-rotation-and-puppeteer-testing.md)
-- [ADR-006: Post-Quantum Cryptography Migration to ML-DSA Certificates](file://docs/decisions/0006-post-quantum-mldsa-migration.md)
-- [ADR-007: Graceful PQC Fallback and Unified Orchestration](file://docs/decisions/0007-graceful-pqc-fallback-and-orchestration.md)
-- [ADR-008: Automated SBOM and CBOM Supply Chain Governance](file://docs/decisions/0008-automated-sbom-cbom-supply-chain-governance.md)
-- [ADR-009: Security Hardening and Trusted Repository Migration](file://docs/decisions/0009-security-hardening-and-trusted-repo-migration.md)
-- [ADR-010: Cross-Platform Windows PowerShell Orchestration](file://docs/decisions/0010-cross-platform-powershell-orchestration.md)
-- [ADR-012: Worker Isolation Policy](file://docs/decisions/0012-worker-isolation-policy.md)
+For in-depth architectural choices, context, and consequences, see our latest Architecture Decision Records:
+- [ADR-014: Optional External Identiv HSM Root CA (Cross-Platform)](docs/decisions/0014-optional-external-identiv-hsm-root-ca.md) — Opt-in offline Identiv SmartCard-HSM Root CA ceremony across Linux, macOS, and Windows with Vault OSS limited to `pki_int/`.
+- [ADR-013: Application Security Remediation and Defense-in-Depth Hardening](docs/decisions/0013-security-remediation-and-defense-in-depth.md) — Dashboard auth, CSP/XSS hardening, container non-root execution, and script permission controls.
+- [ADR-012: Worker Isolation Policy](docs/decisions/0012-worker-isolation-policy.md) — Privilege separation isolating Docker socket operations from the web-facing dashboard.
+- [ADR-010: Cross-Platform Windows PowerShell Orchestration](docs/decisions/0010-cross-platform-powershell-orchestration.md) — Native PowerShell orchestration scripts matching Linux/macOS Bash workflows.
 
-See the complete index of architectural decisions in [docs/decisions/README.md](file://docs/decisions/README.md) and the comprehensive security evaluation in [docs/security/SECURITY_POSTURE.md](file://docs/security/SECURITY_POSTURE.md).
+Browse all 13 architectural decisions in [docs/decisions/README.md](docs/decisions/README.md) and the security evaluation in [docs/security/SECURITY_POSTURE.md](docs/security/SECURITY_POSTURE.md).
 
 ---
 
@@ -129,26 +131,12 @@ This project incorporates strict security practices:
 
 ## Gotchas & Lessons Learned
 
-### GitHub Actions Node 20 Deprecation
-When a GitHub Action runner complains about Node 20 deprecation (`Node.js 20 is deprecated... forced to run on Node.js 24`), simply updating `setup-node` does not fix warnings from third-party actions. You **must** bump the major version of the affected actions. For example, `actions/checkout` must be bumped to `@v7`, and Docker actions (e.g., `docker/build-push-action`) often must be bumped to `@v7` as well.
+- **[macOS `certtool` vs. Homebrew `gnutls-certtool`](docs/GOTCHAS.md#macos-certtool-vs-homebrew-gnutls-certtool):** Install `brew install opensc gnutls openssl@3`; HSM scripts automatically select `gnutls-certtool` over Apple's `/usr/bin/certtool`.
+- **[Windows OpenSC & GnuTLS PKCS#11 Tooling](docs/GOTCHAS.md#windows-opensc--gnutls-pkcs11-tooling):** Install OpenSC (`winget install OpenSCProject.OpenSC`) and GnuTLS `certtool.exe` for `-Hsm` mode; default internal mode needs no extra tools.
+- **[Windows CRLF Line Endings in Container Scripts](docs/GOTCHAS.md#windows-crlf-line-endings-in-container-scripts):** Shell scripts mounted into Linux containers require LF line endings (enforced via `.gitattributes`).
+- **[Docker Build Context Permissions](docs/GOTCHAS.md#docker-build-context-permissions):** Keep `data/`, `certs/`, `hsm-root/`, and `agent/` excluded in `.dockerignore` to avoid root-owned Raft permission errors.
 
-### Gitleaks Action Quirks
-When upgrading the Gitleaks action to `@v3` (for Node 24 support), you might encounter an `Unexpected input(s) 'args'` error. This occurs because strict input validation rejects the `args` parameter in `v3`. The solution is to remove the `with: args: ...` block entirely, as the action now automatically executes the `detect` command.
-
-### QEMU Cache Locking in Actions
-If you see a warning like `Unable to reserve cache with key ... another job may be creating this cache`, it is a race condition caused by concurrent jobs (e.g., a push and PR trigger running simultaneously) trying to save the exact same QEMU cache. This is a benign warning, safely ignored, and won't fail your pipeline.
-
-### Setup-Trivy Action Resolution Errors
-If you pin the `aquasecurity/trivy-action` to a specific version (e.g., `v0.28.0`), it may suddenly fail with `Unable to resolve action aquasecurity/setup-trivy@v0.2.1`. This happens because a security incident forced the maintainers to delete older version tags for `setup-trivy`. To fix this, update your workflow to use `aquasecurity/trivy-action@master` (or a release `>= v0.35.0`) which points to known-secure dependencies.
-
-### Docker Build Context Permissions
-If your CI workflow (or a local build) runs `docker build .` in the same directory where Vault is running, Docker will attempt to copy the `data/` directory (including `data/raft`) into the build context. Because this folder is owned by root, Docker will throw a `permission denied` error. Always use a `.dockerignore` file to exclude sensitive/system directories (like `.git`, `data`, `certs`, `agent`) from your build context.
-
-### Trusted Registry Image Resolution & Fallback
-If the internal trusted registry (`oss.jsigroup.local:8080`) does not host the required container images or is unavailable, `docker-compose.yml` uses `${REGISTRY_PREFIX:-}` to enable fallback. Both `run_demo.ps1` and `run_demo.sh` automatically probe registry availability and gracefully fall back to official upstream Docker Hub images (`hashicorp/vault:latest`, `nginx:latest`, `node:alpine`).
-
-### Windows CRLF Line Endings in Container Scripts
-When cloning or checking out files on Windows, Git may convert line endings to CRLF (`\r\n`). When shell scripts such as `config/vault-init.sh` are mounted into Linux containers, `/bin/sh` interprets the carriage return as part of command flags, leading to `set: line 2: illegal option -`. The repository enforces LF line endings for all shell scripts via `.gitattributes` (`*.sh text eol=lf`).
+See the complete troubleshooting catalog in [docs/GOTCHAS.md](docs/GOTCHAS.md).
 
 ---
 
