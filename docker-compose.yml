@@ -7,6 +7,7 @@ services:
     volumes:
       - ./config:/vault/config
       - ./data:/vault/file
+      - ./certs/ceremony:/vault/ceremony:ro
     environment:
       - VAULT_ADDR=http://127.0.0.1:8200
       - VAULT_API_ADDR=http://127.0.0.1:8200
@@ -36,8 +37,10 @@ services:
     volumes:
       - ./config:/vault/config
       - ./agent:/vault/agent
+      - ./certs/ceremony:/vault/ceremony
     environment:
       - VAULT_ADDR=http://vault:8200
+      - PKI_ROOT_MODE=${PKI_ROOT_MODE:-internal}
     entrypoint: ["/bin/sh", "/vault/config/vault-init.sh"]
     security_opt:
       - no-new-privileges:true

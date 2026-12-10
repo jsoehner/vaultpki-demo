@@ -2,26 +2,54 @@
 .SYNOPSIS
     HashiCorp Vault PKI Demo Orchestrator for Windows PowerShell.
 .DESCRIPTION
-    Stops any existing containers, spins up the Vault PKI stack using Docker Compose,
-    waits for the automated vault-init container to complete PKI setup, and prints
+    Stops any existing containers, optionally prompts to initialize using an external
+    Identiv SmartCard-HSM Root CA (reusing an existing HSM Root key or initializing a new one),
+    spins up the Vault PKI stack using Docker Compose, waits for vault-init, and prints
     access information and endpoint status.
 .PARAMETER MaxWaitSeconds
     Maximum time in seconds to wait for vault-init to complete (default: 30).
 .PARAMETER RegistryPrefix
-    Optional container registry prefix (e.g. 'oss.jsigroup.local:8080/'). If omitted,
-    checks trusted registry availability and falls back gracefully to Docker Hub.
+    Optional container registry prefix (e.g. 'oss.jsigroup.local:8080/').
+.PARAMETER Internal
+    Force internal Vault Root CA mode (default for users without an HSM and CI).
+.PARAMETER Hsm
+    Enable external Identiv SmartCard-HSM Root CA mode (interactive).
+.PARAMETER HsmExisting
+    Use an existing Root CA key on the external HSM.
+.PARAMETER HsmNew
+    Initialize a new ECC P-384 Root CA keypair on the external HSM.
+.PARAMETER HsmKeyLabel
+    Override PKCS#11 key label on the HSM.
+.PARAMETER HsmRootCert
+    Override path to public Root CA PEM certificate.
+.PARAMETER NonInteractive
+    Skip interactive prompts (defaults to internal mode unless -Hsm* is passed).
 .EXAMPLE
     .\run_demo.ps1
 .EXAMPLE
-    .\run_demo.ps1 -MaxWaitSeconds 45
+    .\run_demo.ps1 -HsmExisting
+.EXAMPLE
+    .\run_demo.ps1 -Internal -MaxWaitSeconds 45
 #>
 [CmdletBinding()]
 param(
     [int]$MaxWaitSeconds = 30,
-    [string]$RegistryPrefix = ""
+    [string]$RegistryPrefix = "",
+    [switch]$Internal,
+    [switch]$Hsm,
+    [switch]$HsmExisting,
+    [switch]$HsmNew,
+    [string]$HsmKeyLabel = "",
+    [string]$HsmRootCert = "",
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
+
+$hsmCommonPath = Join-Path $PSScriptRoot "scripts\hsm\HsmCommon.ps1"
+if (Test-Path $hsmCommonPath) {
+    . $hsmCommonPath
+}
 
 Write-Host "======================================================" -ForegroundColor Cyan
 Write-Host "       HashiCorp Vault PKI Demo Orchestrator          " -ForegroundColor Cyan
@@ -57,14 +85,96 @@ function Invoke-Compose {
     }
 }
 
+# Resolve PKI_ROOT_MODE (internal vs external-hsm)
+$hsmAction = ""
+if ($Internal) {
+    $env:PKI_ROOT_MODE = "internal"
+} elseif ($HsmNew) {
+    $env:PKI_ROOT_MODE = "external-hsm"
+    $hsmAction = "new"
+} elseif ($HsmExisting) {
+    $env:PKI_ROOT_MODE = "external-hsm"
+    $hsmAction = "existing"
+} elseif ($Hsm) {
+    $env:PKI_ROOT_MODE = "external-hsm"
+} elseif ($env:PKI_ROOT_MODE) {
+    # Honor pre-set environment variable
+} elseif ($NonInteractive -or $env:CI -eq "true") {
+    $env:PKI_ROOT_MODE = "internal"
+} else {
+    $detectedReader = $null
+    if (Get-Command Test-HsmReader -ErrorAction SilentlyContinue) {
+        $detectedReader = Test-HsmReader
+    }
+    if ($detectedReader) {
+        Write-Host "[HSM Detected] $detectedReader" -ForegroundColor Green
+    } else {
+        Write-Host "[No External HSM Detected] Internal Vault Root CA will be used by default." -ForegroundColor Yellow
+    }
+
+    $meta = @{}
+    if (Get-Command Import-HsmMetadata -ErrorAction SilentlyContinue) {
+        $meta = Import-HsmMetadata
+    }
+    if ($meta.Count -gt 0) {
+        $savedLabel = if ($meta["HSM_KEY_LABEL"]) { $meta["HSM_KEY_LABEL"] } else { "unknown" }
+        Write-Host "An existing External Root HSM config was found (label: $savedLabel)." -ForegroundColor Cyan
+        $reply = Read-Host "Do you have an existing Root HSM you would like to use to initialize this demo? [y/N]"
+    } else {
+        $reply = Read-Host "Do you have an external Root HSM (e.g., Identiv SmartCard-HSM) you would like to use to initialize this demo? [y/N]"
+    }
+
+    if ($reply -match '^(y|yes)$') {
+        $env:PKI_ROOT_MODE = "external-hsm"
+    } else {
+        $env:PKI_ROOT_MODE = "internal"
+    }
+}
+
+if ($env:PKI_ROOT_MODE -eq "external-hsm") {
+    Write-Host "Root CA Mode: External Identiv HSM (Vault runs pki_int/ ONLY)" -ForegroundColor Cyan
+    if (-not $hsmAction -and -not $NonInteractive) {
+        Write-Host "Select External HSM Root CA action:"
+        Write-Host "  1) Use an EXISTING Root CA key & certificate on the HSM"
+        Write-Host "  2) Initialize a NEW Root CA keypair (ECC P-384) & self-signed cert on the HSM"
+        $choice = Read-Host "Choice [1/2] (default: 1)"
+        $hsmAction = if ($choice -eq "2") { "new" } else { "existing" }
+    }
+    if (-not $hsmAction) { $hsmAction = "existing" }
+
+    if ($hsmAction -eq "new") {
+        $initScript = Join-Path $PSScriptRoot "scripts\hsm\Init-HsmRoot.ps1"
+        $initParams = @{}
+        if ($HsmKeyLabel) { $initParams["KeyLabel"] = $HsmKeyLabel }
+        & $initScript @initParams
+    } else {
+        $meta = Import-HsmMetadata
+        if (-not $HsmKeyLabel -and -not $meta["HSM_KEY_LABEL"] -and -not $NonInteractive) {
+            $labels = Get-HsmPublicKeyLabels
+            if ($labels.Count -gt 0) {
+                Write-Host "Available public key labels on attached HSM:"
+                foreach ($lbl in $labels) { Write-Host "  - $lbl" }
+            }
+            $promptLabel = Read-Host "Enter HSM Root CA key label [vaultpki-demo-root-p384]"
+            $HsmKeyLabel = if ($promptLabel) { $promptLabel } else { "vaultpki-demo-root-p384" }
+        }
+        $defaultCert = if ($meta["HSM_ROOT_CERT"]) { $meta["HSM_ROOT_CERT"] } else { ".\hsm-root\root-ca.pem" }
+        if (-not $HsmRootCert -and -not (Test-Path $defaultCert) -and -not $NonInteractive) {
+            $promptCert = Read-Host "Enter path to public Root CA PEM certificate [.\hsm-root\root-ca.pem]"
+            $HsmRootCert = if ($promptCert) { $promptCert } else { ".\hsm-root\root-ca.pem" }
+        }
+    }
+} else {
+    Write-Host "Root CA Mode: Internal Vault Root CA (zero-hardware default)" -ForegroundColor Cyan
+}
+
 # Determine and validate image registry prefix
 if ($RegistryPrefix) {
     $env:REGISTRY_PREFIX = $RegistryPrefix
 } elseif (-not $env:REGISTRY_PREFIX) {
-    # Check if trusted registry images exist locally or remotely
     $trustedPrefix = "oss.jsigroup.local:8080/"
     $trustedImage = "${trustedPrefix}hashicorp/vault:latest"
-    $hasLocal = (& docker image inspect $trustedImage 2>$null)
+    $null = (& docker image inspect $trustedImage 2>$null)
     
     if ($LASTEXITCODE -eq 0) {
         Write-Host "Using locally cached images from trusted registry prefix: $trustedPrefix" -ForegroundColor Green
@@ -85,12 +195,13 @@ if ($RegistryPrefix) {
 Write-Host "Stopping any existing containers and cleaning volumes..." -ForegroundColor Yellow
 Invoke-Compose down -v
 
-# If no vault keys exist, clean leftover raft storage so Vault can initialize fresh
+# Clean leftover raft storage and ephemeral certs while preserving .\hsm-root\
 if (-not (Test-Path "config/vault-keys.txt") -and (Test-Path "data")) {
     Remove-Item -Path "data/*" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "certs/*" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "agent/roleid", "agent/secretid" -Force -ErrorAction SilentlyContinue
 }
+New-Item -ItemType Directory -Force -Path "certs/ceremony" | Out-Null
 
 Write-Host "Spinning up the Vault PKI stack..." -ForegroundColor Yellow
 Invoke-Compose up -d
@@ -137,11 +248,25 @@ if (-not $initSuccess) {
     exit 1
 }
 
+if ($env:PKI_ROOT_MODE -eq "external-hsm") {
+    Write-Host "Starting External HSM Intermediate CA Signing Ceremony..." -ForegroundColor Yellow
+    $signScript = Join-Path $PSScriptRoot "scripts\hsm\Sign-IntermediateHsm.ps1"
+    $signParams = @{}
+    if ($HsmKeyLabel) { $signParams["KeyLabel"] = $HsmKeyLabel }
+    if ($HsmRootCert) { $signParams["RootCert"] = $HsmRootCert }
+    & $signScript @signParams
+
+    Write-Host "Restarting vault-agent to issue initial NGINX certificate from HSM-rooted pki_int/..." -ForegroundColor Yellow
+    Invoke-Compose restart vault-agent | Out-Null
+}
+
 Write-Host "Initialization complete!" -ForegroundColor Green
 Write-Host "Current container status:" -ForegroundColor Cyan
 & docker ps --filter name=vault- --filter name=demo-nginx --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 
 Write-Host "`nDemo stack is running and healthy!" -ForegroundColor Green
+Write-Host "Root CA Mode:                      " -NoNewline -ForegroundColor Cyan
+Write-Host "$($env:PKI_ROOT_MODE)" -ForegroundColor Yellow
 Write-Host "Access the monitoring dashboard at: " -NoNewline -ForegroundColor Cyan
 Write-Host "http://127.0.0.1:8080" -ForegroundColor Yellow
 Write-Host "Access secure NGINX endpoint at:    " -NoNewline -ForegroundColor Cyan
