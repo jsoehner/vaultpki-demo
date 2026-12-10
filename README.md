@@ -27,7 +27,37 @@ A robust, scalable demonstration of automated **Public Key Infrastructure (PKI)*
      ```
    On launch (and on every subsequent run), the orchestrator asks whether you have an **existing external Root HSM** (such as an Identiv `uTrust Token Flex` / `SmartCard-HSM`) you would like to use. Users without an HSM simply press Enter (`N`) to run the standard internal Vault Root CA demo (ML-DSA-65 with RSA-4096 fallback).
 
-   When **External HSM Mode** is chosen, Vault **never creates a `pki/` Root CA mount** and never touches the Root private key. Instead, Vault exports an Intermediate CA CSR (`pki_int/`), the host ceremony script signs it directly on the Identiv SmartCard-HSM (ECC P-384, `CA:TRUE`, `pathLen=0`) with your physical PIN, imports the signed bundle into Vault, and prompts you to **unplug the HSM**. Vault then continues rotating 1-minute NGINX leaf certificates while remaining cryptographically unable to reissue the Root CA without operator presence.
+   When **External HSM Mode** is chosen, Vault **never creates a `pki/` Root CA mount** and never touches the Root private key. After the one-time signing ceremony, you **unplug the Identiv HSM** and can re-run the demo over and over (`./run_demo.sh` / `.\run_demo.ps1` -> option `1`, or `--resume` / `-Resume`) using only the existing HSM-signed `pki_int/` Intermediate CA—the physical HSM is **not needed again unless a Root/SubCA key change is required**.
+
+### External HSM Root of Trust Lifecycle (Phase 1 Ceremony vs. Phase 2 HSM-Unplugged Operation)
+
+```mermaid
+flowchart TB
+  subgraph Phase1["Phase 1: One-Time Initialization or Key Change (Physical HSM Plugged In)"]
+    direction LR
+    OP["Operator Presence\n(Identiv HSM + PIN)"]
+    HSM["Identiv SmartCard-HSM\nNon-Exportable P-384 Root Key"]
+    V1["Vault pki_int/ ONLY\n(No pki/ Root Mount)"]
+    V1 -- "1. Export intermediate.csr" --> OP
+    OP -- "2. Sign SubCA (CA:TRUE, pathLen=0)" --> HSM
+    HSM -- "3. Import signed SubCA + Root chain" --> V1
+  end
+
+  UNPLUG["Physically UNPLUG & Store Identiv HSM Offline"]
+
+  subgraph Phase2["Phase 2: Repeatable Day-2 Demo Runs (HSM Unplugged / Air-Gapped)"]
+    direction LR
+    V2["Vault pki_int/ (Persisted Raft)\nHolds ONLY HSM-Signed SubCA"]
+    VA["Vault Agent\n(1m Leaf Rotation)"]
+    NGX["NGINX + Dashboard\nChain: Leaf -> SubCA -> Offline HSM Root"]
+    BLOCK["Cannot Reissue Root CA\nor Mint New SubCA\n(No Root Key in Vault)"]
+    V2 --> VA --> NGX
+    V2 -. "Blocked without HSM" .-> BLOCK
+  end
+
+  Phase1 --> UNPLUG --> Phase2
+  Phase2 -. "Only on Key Change (--reinit-hsm / -ReinitHsm)" .-> Phase1
+```
 
 2. **Check the Live Dashboard**:
    Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to view the live trust chain and real-time rotation monitoring.

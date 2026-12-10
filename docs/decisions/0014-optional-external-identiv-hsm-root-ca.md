@@ -21,8 +21,16 @@ At the same time, most users exploring `vaultpki-demo` on Linux, macOS, or Windo
    - Vault generates an ECC P-384 Intermediate CA CSR (`pki_int/intermediate/generate/internal`) and exports it to `./certs/ceremony/intermediate.csr` along with a short-lived, least-privilege ephemeral ceremony token (`ttl=15m`, `num_uses=5`, scoped strictly to `pki_int/intermediate/set-signed`, `pki_int/config/urls`, and `pki_int/roles/web-server`).
    - Host ceremony scripts (`scripts/hsm/*.sh` on Linux/macOS and `scripts/hsm/*.ps1` on Windows) sign the Intermediate CSR directly on the Identiv SmartCard-HSM using GnuTLS `certtool` (`gnutls-certtool` on macOS Homebrew) + OpenSC PKCS#11 with `CA:TRUE`, `pathLen=0`, and SHA-384 (`secp384r1`), import the signed chain into `pki_int/`, revoke/delete the ephemeral ceremony token, and instruct the operator to physically unplug the HSM.
 
-3. **Preserved Public Metadata Across Demo Restarts:**
-   - Public Root CA certificates and non-secret metadata (token serial, key label, PKCS#11 URI — never the PIN or private key) are stored in gitignored `./hsm-root/` and preserved when `./run_demo.sh` or `.\run_demo.ps1` resets ephemeral `./data/*` and `./certs/*`, enabling seamless re-runs with an existing Root HSM.
+3. **Repeatable Day-2 Operation Without HSM Present (Two-Phase Lifecycle):**
+   - Public Root CA certificates and non-secret metadata (token serial, key label, PKCS#11 URI — never the PIN or private key) are stored in gitignored `./hsm-root/`.
+   - During initial `external-hsm` setup, Vault persists its local demo unseal state (`VAULT_PERSIST_KEYS=true` -> `config/vault-keys.txt` + `data/raft`) so that on **subsequent runs**, `./run_demo.sh` / `.\run_demo.ps1` offers to **resume with the existing HSM-signed `pki_int/` Intermediate CA** without plugging in the Identiv HSM (`--resume` / `-Resume`).
+   - Vault operates indefinitely off the existing HSM-signed SubCA chain (rotating 1-minute NGINX leaf certs) and **cannot reissue the Root CA or sign a new SubCA** unless the operator explicitly chooses a key-change re-initialization (`--reinit-hsm` / `-ReinitHsm`) with the physical Identiv HSM and PIN.
+
+```mermaid
+flowchart LR
+  P1["Phase 1: Ceremony\n(Identiv HSM Plugged In + PIN)\nSign Vault pki_int/ SubCA"] --> U["Unplug HSM\n(Offline Root of Trust)"] --> P2["Phase 2: Repeatable Demo Runs\n(HSM Unplugged)\nVault Uses Existing SubCA Only"]
+  P2 -. "Key Change Only\n(--reinit-hsm)" .-> P1
+```
 
 4. **Why Offline Host Ceremony Instead of Vault Enterprise PKCS#11 Managed Keys:**
    - Native PKCS#11 Managed Keys (`kms_library "pkcs11"`) require a paid HashiCorp Vault Enterprise license and are unavailable in `hashicorp/vault:latest` (OSS).

@@ -71,7 +71,7 @@ def test_run_demo_sh_help_and_flags():
     run_demo_path = os.path.join(ROOT_DIR, "run_demo.sh")
     res = subprocess.run(["bash", run_demo_path, "--help"], capture_output=True, text=True)
     assert res.returncode == 0
-    for flag in ("--internal", "--hsm", "--hsm-existing", "--hsm-new", "--non-interactive"):
+    for flag in ("--internal", "--hsm", "--hsm-existing", "--hsm-new", "--resume", "--reinit-hsm", "--non-interactive"):
         assert flag in res.stdout
 
 

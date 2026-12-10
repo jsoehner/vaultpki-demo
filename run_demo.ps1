@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     HashiCorp Vault PKI Demo Orchestrator for Windows PowerShell.
 .DESCRIPTION
@@ -39,6 +39,8 @@ param(
     [switch]$Hsm,
     [switch]$HsmExisting,
     [switch]$HsmNew,
+    [switch]$Resume,
+    [switch]$ReinitHsm,
     [string]$HsmKeyLabel = "",
     [string]$HsmRootCert = "",
     [switch]$NonInteractive
@@ -87,14 +89,26 @@ function Invoke-Compose {
 
 # Resolve PKI_ROOT_MODE (internal vs external-hsm)
 $hsmAction = ""
+$resumeHsmState = $false
+$forceReinit = $false
 if ($Internal) {
     $env:PKI_ROOT_MODE = "internal"
+    $forceReinit = $true
+} elseif ($Resume) {
+    $env:PKI_ROOT_MODE = "external-hsm"
+    $resumeHsmState = $true
+} elseif ($ReinitHsm) {
+    $env:PKI_ROOT_MODE = "external-hsm"
+    $hsmAction = "existing"
+    $forceReinit = $true
 } elseif ($HsmNew) {
     $env:PKI_ROOT_MODE = "external-hsm"
     $hsmAction = "new"
+    $forceReinit = $true
 } elseif ($HsmExisting) {
     $env:PKI_ROOT_MODE = "external-hsm"
     $hsmAction = "existing"
+    $forceReinit = $true
 } elseif ($Hsm) {
     $env:PKI_ROOT_MODE = "external-hsm"
 } elseif ($env:PKI_ROOT_MODE) {
@@ -116,23 +130,40 @@ if ($Internal) {
     if (Get-Command Import-HsmMetadata -ErrorAction SilentlyContinue) {
         $meta = Import-HsmMetadata
     }
-    if ($meta.Count -gt 0) {
+    if ((Test-Path "config/vault-keys.txt") -and ($meta.Count -gt 0)) {
+        $savedLabel = if ($meta["HSM_KEY_LABEL"]) { $meta["HSM_KEY_LABEL"] } else { "unknown" }
+        Write-Host "[Existing HSM-Backed Vault Detected] Intermediate CA (pki_int/) is already signed by external HSM Root (label: $savedLabel)." -ForegroundColor Green
+        Write-Host "You do NOT need the Identiv HSM plugged in to re-run this demo." -ForegroundColor Cyan
+        Write-Host "  1) Resume with EXISTING HSM-signed Intermediate CA (HSM NOT required — Day-2 operation)"
+        Write-Host "  2) Perform a KEY CHANGE / fresh re-initialization (requires physical Identiv HSM + PIN)"
+        Write-Host "  3) Reset to internal Vault Root CA (zero-HSM mode)"
+        $rerunChoice = Read-Host "Choice [1/2/3] (default: 1)"
+        if ($rerunChoice -eq "2") {
+            $env:PKI_ROOT_MODE = "external-hsm"
+            $forceReinit = $true
+        } elseif ($rerunChoice -eq "3") {
+            $env:PKI_ROOT_MODE = "internal"
+            $forceReinit = $true
+        } else {
+            $env:PKI_ROOT_MODE = "external-hsm"
+            $resumeHsmState = $true
+        }
+    } elseif ($meta.Count -gt 0) {
         $savedLabel = if ($meta["HSM_KEY_LABEL"]) { $meta["HSM_KEY_LABEL"] } else { "unknown" }
         Write-Host "An existing External Root HSM config was found (label: $savedLabel)." -ForegroundColor Cyan
         $reply = Read-Host "Do you have an existing Root HSM you would like to use to initialize this demo? [y/N]"
+        $env:PKI_ROOT_MODE = if ($reply -match '^(y|yes)$') { "external-hsm" } else { "internal" }
     } else {
         $reply = Read-Host "Do you have an external Root HSM (e.g., Identiv SmartCard-HSM) you would like to use to initialize this demo? [y/N]"
-    }
-
-    if ($reply -match '^(y|yes)$') {
-        $env:PKI_ROOT_MODE = "external-hsm"
-    } else {
-        $env:PKI_ROOT_MODE = "internal"
+        $env:PKI_ROOT_MODE = if ($reply -match '^(y|yes)$') { "external-hsm" } else { "internal" }
     }
 }
 
-if ($env:PKI_ROOT_MODE -eq "external-hsm") {
-    Write-Host "Root CA Mode: External Identiv HSM (Vault runs pki_int/ ONLY)" -ForegroundColor Cyan
+if ($env:PKI_ROOT_MODE -eq "external-hsm" -and $resumeHsmState) {
+    Write-Host "Root CA Mode: External Identiv HSM (Resuming existing HSM-signed pki_int/ — HSM NOT required)" -ForegroundColor Green
+} elseif ($env:PKI_ROOT_MODE -eq "external-hsm") {
+    $env:VAULT_PERSIST_KEYS = "true"
+    Write-Host "Root CA Mode: External Identiv HSM (Vault runs pki_int/ ONLY; unseal state preserved for HSM-unplugged re-runs)" -ForegroundColor Cyan
     if (-not $hsmAction -and -not $NonInteractive) {
         Write-Host "Select External HSM Root CA action:"
         Write-Host "  1) Use an EXISTING Root CA key & certificate on the HSM"
@@ -195,8 +226,12 @@ if ($RegistryPrefix) {
 Write-Host "Stopping any existing containers and cleaning volumes..." -ForegroundColor Yellow
 Invoke-Compose down -v
 
-# Clean leftover raft storage and ephemeral certs while preserving .\hsm-root\
-if (-not (Test-Path "config/vault-keys.txt") -and (Test-Path "data")) {
+# Clean leftover raft storage and ephemeral certs when resetting (always preserving .\hsm-root\)
+if ($forceReinit) {
+    Remove-Item -Path "data/*" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "certs/*" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "agent/roleid", "agent/secretid", "config/vault-keys.txt" -Force -ErrorAction SilentlyContinue
+} elseif (-not (Test-Path "config/vault-keys.txt") -and (Test-Path "data")) {
     Remove-Item -Path "data/*" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "certs/*" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "agent/roleid", "agent/secretid" -Force -ErrorAction SilentlyContinue
@@ -248,7 +283,7 @@ if (-not $initSuccess) {
     exit 1
 }
 
-if ($env:PKI_ROOT_MODE -eq "external-hsm") {
+if ($env:PKI_ROOT_MODE -eq "external-hsm" -and -not $resumeHsmState -and (Test-Path "certs/ceremony/intermediate.csr")) {
     Write-Host "Starting External HSM Intermediate CA Signing Ceremony..." -ForegroundColor Yellow
     $signScript = Join-Path $PSScriptRoot "scripts\hsm\Sign-IntermediateHsm.ps1"
     $signParams = @{}
@@ -258,6 +293,8 @@ if ($env:PKI_ROOT_MODE -eq "external-hsm") {
 
     Write-Host "Restarting vault-agent to issue initial NGINX certificate from HSM-rooted pki_int/..." -ForegroundColor Yellow
     Invoke-Compose restart vault-agent | Out-Null
+} elseif ($env:PKI_ROOT_MODE -eq "external-hsm" -and $resumeHsmState) {
+    Write-Host "Vault unsealed with existing HSM-signed Intermediate CA (pki_int/). External HSM was NOT needed." -ForegroundColor Green
 }
 
 Write-Host "Initialization complete!" -ForegroundColor Green

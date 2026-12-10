@@ -41,6 +41,7 @@ services:
     environment:
       - VAULT_ADDR=http://vault:8200
       - PKI_ROOT_MODE=${PKI_ROOT_MODE:-internal}
+      - VAULT_PERSIST_KEYS=${VAULT_PERSIST_KEYS:-false}
     entrypoint: ["/bin/sh", "/vault/config/vault-init.sh"]
     security_opt:
       - no-new-privileges:true
