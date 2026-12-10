@@ -169,10 +169,10 @@ This project incorporates strict security practices:
 
 ## Gotchas & Lessons Learned
 
+- **[Verifying Your SmartCard-HSM PIN & Retry Counter](docs/GOTCHAS.md#verifying-your-smartcard-hsm-pin--retry-counter):** Run `sc-hsm-tool` (read-only) and `pkcs11-tool --login -O` to verify your PIN safely before running the HSM ceremony.
 - **[macOS `certtool` vs. Homebrew `gnutls-certtool`](docs/GOTCHAS.md#macos-certtool-vs-homebrew-gnutls-certtool):** Install `brew install opensc gnutls openssl@3`; HSM scripts automatically select `gnutls-certtool` over Apple's `/usr/bin/certtool`.
 - **[Windows OpenSC & GnuTLS PKCS#11 Tooling](docs/GOTCHAS.md#windows-opensc--gnutls-pkcs11-tooling):** Install OpenSC (`winget install OpenSCProject.OpenSC`) and GnuTLS `certtool.exe` for `-Hsm` mode; default internal mode needs no extra tools.
 - **[Windows CRLF Line Endings in Container Scripts](docs/GOTCHAS.md#windows-crlf-line-endings-in-container-scripts):** Shell scripts mounted into Linux containers require LF line endings (enforced via `.gitattributes`).
-- **[Docker Build Context Permissions](docs/GOTCHAS.md#docker-build-context-permissions):** Keep `data/`, `certs/`, `hsm-root/`, and `agent/` excluded in `.dockerignore` to avoid root-owned Raft permission errors.
 
 See the complete troubleshooting catalog in [docs/GOTCHAS.md](docs/GOTCHAS.md).
 

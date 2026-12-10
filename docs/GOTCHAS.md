@@ -2,6 +2,34 @@
 
 Full catalog of operational gotchas encountered across Linux, macOS, Windows, and GitHub Actions for `vaultpki-demo`.
 
+### Verifying Your SmartCard-HSM PIN & Retry Counter
+Before running the External HSM signing ceremony, you can safely check your token's remaining PIN retries **without consuming an attempt** and verify your User PIN interactively (never pass `--pin` on the command line where it is saved to shell history):
+
+1. **Check PIN retry counter (read-only, 0 attempts used):**
+   ```bash
+   sc-hsm-tool
+   ```
+   Look for `User PIN tries left : 3` and `SO-PIN tries left : 15`.
+
+2. **Verify your User PIN interactively (read-only login):**
+   - **Linux:**
+     ```bash
+     pkcs11-tool --module /usr/lib64/opensc-pkcs11.so --login -O
+     ```
+   - **macOS:**
+     ```bash
+     pkcs11-tool --module /Library/OpenSC/lib/opensc-pkcs11.so --login -O
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     & "C:\Program Files\OpenSC Project\OpenSC\tools\pkcs11-tool.exe" --module "C:\Program Files\OpenSC Project\OpenSC\pkcs11\opensc-pkcs11.dll" --login -O
+     ```
+   - A successful login lists token objects (e.g., `Profile object ...`) and resets `User PIN tries left` to `3`. Note that SmartCard-HSM tokens may print `WARNING: user PIN count low` before prompting because the default max retry count is `3`.
+   - If the User PIN becomes locked (`0` tries left) and `User PIN reset with SO-PIN enabled` is set, unblock it with your SO-PIN:
+     ```bash
+     pkcs11-tool --module /usr/lib64/opensc-pkcs11.so --login --login-type so --init-pin
+     ```
+
 ### macOS `certtool` vs. Homebrew `gnutls-certtool`
 On macOS, `/usr/bin/certtool` is Apple's unrelated Security.framework tool—not GnuTLS. Homebrew installs GnuTLS's tool as `gnutls-certtool` (`brew install opensc gnutls openssl@3`). All `scripts/hsm/*.sh` scripts automatically prefer `gnutls-certtool` and verify `GnuTLS` in `--version` output before signing.
 
