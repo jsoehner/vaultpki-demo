@@ -6,6 +6,9 @@ const { getCertDetails } = require('./lib/cert_manager');
 
 const PORT = process.env.PORT || 8080;
 const CERT_PATH = process.env.CERT_PATH || path.join(__dirname, 'certs', 'test.example.com.crt');
+const HSM_ROOT_DIR = process.env.HSM_ROOT_DIR || path.join(__dirname, 'hsm-root');
+const VAULT_ADDR = process.env.VAULT_ADDR || '';
+const PKI_ROOT_MODE = process.env.PKI_ROOT_MODE || '';
 const SIGNAL_FILE = path.join(__dirname, 'signal.txt');
 const MAX_SSE_CLIENTS = 50;
 
@@ -161,6 +164,94 @@ function initTracker() {
   }
 }
 
+/**
+ * Reads non-secret HSM metadata / status from ./hsm-root and probes whether
+ * Vault exposes an internal pki/ Root CA mount (unauthenticated GET /v1/pki/cert/ca).
+ */
+async function getRootKeyStatus(options = {}) {
+  const hsmRootDir = options.hsmRootDir || HSM_ROOT_DIR;
+  const vaultAddr = options.vaultAddr !== undefined ? options.vaultAddr : VAULT_ADDR;
+  const configuredMode = options.pkiRootMode !== undefined ? options.pkiRootMode : PKI_ROOT_MODE;
+
+  let hsmMeta = {};
+  const metaPath = path.join(hsmRootDir, 'hsm-metadata.env');
+  try {
+    if (fs.existsSync(metaPath)) {
+      const raw = fs.readFileSync(metaPath, 'utf8');
+      for (const line of raw.split(/\r?\n/)) {
+        const idx = line.indexOf('=');
+        if (idx > 0) {
+          const k = line.slice(0, idx).trim();
+          const v = line.slice(idx + 1).trim();
+          if (['HSM_KEY_LABEL', 'HSM_TOKEN_LABEL', 'HSM_TOKEN_SERIAL'].includes(k)) {
+            hsmMeta[k] = v;
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable metadata
+  }
+
+  let statusFile = null;
+  const statusPath = path.join(hsmRootDir, 'hsm-status.json');
+  try {
+    if (fs.existsSync(statusPath)) {
+      statusFile = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    }
+  } catch {
+    statusFile = null;
+  }
+
+  let vaultHasInternalRoot = null;
+  if (vaultAddr) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1500);
+      const resp = await fetch(`${vaultAddr.replace(/\/$/, '')}/v1/pki/cert/ca`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      vaultHasInternalRoot = resp.status === 200;
+    } catch {
+      vaultHasInternalRoot = null;
+    }
+  }
+
+  const isExternalHsm =
+    vaultHasInternalRoot === false ||
+    configuredMode === 'external-hsm' ||
+    (vaultHasInternalRoot === null && (Boolean(hsmMeta.HSM_KEY_LABEL) || Boolean(statusFile)));
+
+  if (isExternalHsm) {
+    const hsmOnline = Boolean(statusFile && statusFile.hsmOnline === true);
+    return {
+      mode: 'external-hsm',
+      online: hsmOnline,
+      availableToVault: false,
+      label: hsmOnline ? 'HSM Root Key: ONLINE' : 'HSM Root Key: OFFLINE',
+      detail: hsmOnline
+        ? `Identiv HSM attached for ceremony (${hsmMeta.HSM_KEY_LABEL || 'SmartCard-HSM'}). Unplug after signing.`
+        : `Offline / Air-Gapped (${hsmMeta.HSM_KEY_LABEL || 'External HSM'}). Vault holds pki_int/ only and cannot reissue Root CA.`,
+      hsmKeyLabel: hsmMeta.HSM_KEY_LABEL || (statusFile && statusFile.keyLabel) || null,
+      hsmTokenSerial: hsmMeta.HSM_TOKEN_SERIAL || (statusFile && statusFile.tokenSerial) || null,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  return {
+    mode: 'internal',
+    online: true,
+    availableToVault: true,
+    label: 'Root Key: ONLINE (Vault Internal)',
+    detail: 'Root CA private key is active inside Vault (pki/ mount). Run with --hsm for offline hardware Root CA.',
+    hsmKeyLabel: null,
+    hsmTokenSerial: null,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 function createAppServer(options = {}) {
   const port = options.port || PORT;
   const certPath = options.certPath || CERT_PATH;
@@ -228,12 +319,40 @@ function createAppServer(options = {}) {
       }
       const certs = getCertDetails(certPath);
       rotationHistory.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        certs: certs || [],
-        history: rotationHistory,
-        systemTime: new Date().toISOString(),
-      }));
+      getRootKeyStatus(options).then((rootKeyStatus) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          certs: certs || [],
+          history: rotationHistory,
+          rootKeyStatus,
+          systemTime: new Date().toISOString(),
+        }));
+      }).catch(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          certs: certs || [],
+          history: rotationHistory,
+          rootKeyStatus: null,
+          systemTime: new Date().toISOString(),
+        }));
+      });
+      return;
+    }
+
+    // API HSM / Root Key Status Endpoint
+    if (pathname === '/api/hsm-status' && req.method === 'GET') {
+      if (!isAuthorized(req, { apiKey, sessionToken })) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+        return;
+      }
+      getRootKeyStatus(options).then((rootKeyStatus) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(rootKeyStatus));
+      }).catch(() => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Failed to check Root Key / HSM status' }));
+      });
       return;
     }
 
@@ -362,6 +481,7 @@ module.exports = {
   parseCookies,
   isAuthorized,
   resolveStaticPath,
+  getRootKeyStatus,
   createAppServer,
   SECURITY_HEADERS,
   ALLOWED_ORIGINS,

@@ -70,6 +70,17 @@ else
     echo "Unsealing Vault..."
     vault operator unseal "$UNSEAL_KEY"
 
+    echo "Waiting for Vault Raft node to become active..."
+    ACTIVE_RETRIES=0
+    until vault status -format=json 2>/dev/null | grep -q '"is_self": true'; do
+        ACTIVE_RETRIES=$((ACTIVE_RETRIES + 1))
+        if [ "$ACTIVE_RETRIES" -ge 30 ]; then
+            echo "Error: Timed out waiting for Vault Raft node to become active."
+            exit 1
+        fi
+        sleep 1
+    done
+
     echo "Logging in..."
     vault login "$ROOT_TOKEN"
 
@@ -104,7 +115,7 @@ path "pki_int/roles/web-server" {
   capabilities = ["create", "update"]
 }
 EOF
-        vault token create -policy=hsm-ceremony -ttl=15m -num-uses=5 -field=token > /vault/ceremony/ceremony-token
+        vault token create -field=token -policy=hsm-ceremony -ttl=15m -use-limit=5 > /vault/ceremony/ceremony-token
         chmod 600 /vault/ceremony/ceremony-token 2>/dev/null || true
     else
         # Enable internal Root CA (default zero-hardware demo mode)

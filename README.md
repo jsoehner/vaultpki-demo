@@ -31,6 +31,14 @@ A robust, scalable demonstration of automated **Public Key Infrastructure (PKI)*
 
 ### External HSM Root of Trust Lifecycle (Phase 1 Ceremony vs. Phase 2 HSM-Unplugged Operation)
 
+![External Identiv HSM Root of Trust Lifecycle](docs/images/external-hsm-lifecycle.png)
+
+#### Live Dashboard: Interactive Root Key (HSM) Online / Offline Indicator
+
+| HSM Offline / Air-Gapped (Day-2 Operation) | HSM Online (Signing Ceremony Active) |
+| :---: | :---: |
+| ![Dashboard HSM Offline](docs/images/dashboard-hsm-offline.png) | ![Dashboard HSM Online](docs/images/dashboard-hsm-online.png) |
+
 ```mermaid
 flowchart TB
   subgraph Phase1["Phase 1: One-Time Initialization or Key Change (Physical HSM Plugged In)"]

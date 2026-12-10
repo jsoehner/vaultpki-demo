@@ -205,12 +205,26 @@ echo -e "${YELLOW}Stopping any existing containers and cleaning volumes...${NC}"
 $COMPOSE_CMD down -v
 
 # Clean leftover raft storage and ephemeral certs when resetting (always preserving ./hsm-root/)
-if [ "$FORCE_REINIT" = "true" ]; then
+clean_demo_state() {
     rm -rf data/* certs/* agent/roleid agent/secretid config/vault-keys.txt 2>/dev/null || true
+    # If container-owned files (e.g., Vault UID 100 raft dir) remain, clean via container
+    if [ -d "data" ] && [ -n "$(ls -A data 2>/dev/null)" ]; then
+        docker run --rm -v "$(pwd)/data:/vault/file:z" --entrypoint /bin/sh \
+            "${REGISTRY_PREFIX:-}hashicorp/vault:latest" -c 'rm -rf /vault/file/*' 2>/dev/null || true
+    fi
+}
+
+if [ "$FORCE_REINIT" = "true" ]; then
+    clean_demo_state
 elif [ ! -f "config/vault-keys.txt" ] && [ -d "data" ]; then
-    rm -rf data/* certs/* agent/roleid agent/secretid 2>/dev/null || true
+    clean_demo_state
 fi
-mkdir -p certs/ceremony
+mkdir -p certs/ceremony hsm-root
+chmod 777 certs certs/ceremony 2>/dev/null || true
+if [ "${VAULT_PERSIST_KEYS:-false}" = "true" ] && [ ! -f "config/vault-keys.txt" ]; then
+    touch config/vault-keys.txt
+    chmod 666 config/vault-keys.txt 2>/dev/null || true
+fi
 
 echo -e "${YELLOW}Spinning up the Vault PKI stack...${NC}"
 $COMPOSE_CMD up -d
@@ -248,6 +262,10 @@ echo ""
 if [ "$INIT_SUCCESS" = "false" ]; then
     echo -e "${RED}Error: Timeout waiting for vault-init to complete.${NC}"
     exit 1
+fi
+
+if [ -f "config/vault-keys.txt" ]; then
+    chmod 600 config/vault-keys.txt 2>/dev/null || true
 fi
 
 if [ "$PKI_ROOT_MODE" = "external-hsm" ] && [ "$RESUME_HSM_STATE" != "true" ] && [ -f "certs/ceremony/intermediate.csr" ]; then

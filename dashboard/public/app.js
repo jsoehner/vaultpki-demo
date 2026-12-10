@@ -1,5 +1,6 @@
 let certsData = [];
 let rotationHistory = [];
+let rootKeyStatus = null;
 let expirationTime = null;
 let timerInterval = null;
 
@@ -79,8 +80,63 @@ async function triggerRotation() {
   }
 }
 
+// Render Root Key / HSM Online-Offline indicator
+function renderRootKeyStatus(status) {
+  if (!status) return;
+  const pill = document.getElementById('hsm-status-pill');
+  const dot = document.getElementById('hsm-status-dot');
+  const text = document.getElementById('hsm-status-text');
+  const nodeBadge = document.getElementById('root-hsm-badge');
+  const nodeDetail = document.getElementById('root-hsm-detail');
+
+  const isOnline = Boolean(status.online);
+  if (pill && dot && text) {
+    pill.classList.remove('status-checking', 'status-online', 'status-offline');
+    pill.classList.add(isOnline ? 'status-online' : 'status-offline');
+    dot.classList.toggle('active', isOnline);
+    text.textContent = status.label || (isOnline ? 'HSM Root Key: ONLINE' : 'HSM Root Key: OFFLINE');
+    pill.title = `${status.detail || ''} (Click to re-check)`;
+  }
+
+  if (nodeBadge) {
+    nodeBadge.classList.remove('hsm-online', 'hsm-offline');
+    nodeBadge.classList.add(isOnline ? 'hsm-online' : 'hsm-offline');
+    nodeBadge.textContent = isOnline
+      ? (status.mode === 'external-hsm' ? 'HSM ONLINE' : 'ROOT ONLINE (INTERNAL)')
+      : 'HSM OFFLINE (AIR-GAPPED)';
+  }
+  if (nodeDetail) {
+    nodeDetail.textContent = status.detail || '';
+  }
+}
+
+async function refreshHsmStatus() {
+  const text = document.getElementById('hsm-status-text');
+  if (text) text.textContent = 'Checking Root Key (HSM)...';
+  try {
+    const res = await fetch('/api/hsm-status', {
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'VaultPKI-Dashboard' },
+    });
+    if (res.ok) {
+      rootKeyStatus = await res.json();
+      renderRootKeyStatus(rootKeyStatus);
+    }
+  } catch (err) {
+    console.error('Error checking HSM status:', err);
+  }
+}
+
+// Extract clean Common Name (CN) from an X.509 Distinguished Name
+function extractCN(subject) {
+  if (!subject) return '--';
+  const match = subject.match(/CN=([^,\n]+)/);
+  return match ? match[1].trim() : subject.replace('CN=', '');
+}
+
 // Render dynamic elements
 function renderDashboard() {
+  renderRootKeyStatus(rootKeyStatus);
   if (!certsData || certsData.length === 0) return;
 
   // Find certs
@@ -90,7 +146,7 @@ function renderDashboard() {
 
   // Root CA Card
   if (rootCA) {
-    document.getElementById('root-cn').textContent = rootCA.subject.replace('CN=', '');
+    document.getElementById('root-cn').textContent = extractCN(rootCA.subject);
     document.getElementById('root-serial').textContent = formatSerial(rootCA.serialNumber);
     document.getElementById('root-serial').title = rootCA.serialNumber;
     
@@ -103,7 +159,7 @@ function renderDashboard() {
 
   // Intermediate CA Card
   if (intCA) {
-    document.getElementById('int-cn').textContent = intCA.subject.replace('CN=', '');
+    document.getElementById('int-cn').textContent = extractCN(intCA.subject);
     document.getElementById('int-serial').textContent = formatSerial(intCA.serialNumber);
     document.getElementById('int-serial').title = intCA.serialNumber;
     
@@ -116,10 +172,10 @@ function renderDashboard() {
 
   // Leaf Cert Card
   if (leaf) {
-    document.getElementById('leaf-cn').textContent = leaf.subject.replace('CN=', '');
+    document.getElementById('leaf-cn').textContent = extractCN(leaf.subject);
     document.getElementById('leaf-serial').textContent = formatSerial(leaf.serialNumber);
     document.getElementById('leaf-serial').title = leaf.serialNumber;
-    document.getElementById('leaf-issuer').textContent = leaf.issuer.replace('CN=', '');
+    document.getElementById('leaf-issuer').textContent = extractCN(leaf.issuer);
     
     document.getElementById('valid-from').textContent = formatDate(leaf.validFrom);
     document.getElementById('valid-to').textContent = formatDate(leaf.validTo);
@@ -225,15 +281,16 @@ async function loadStatus() {
     const data = await res.json();
     certsData = data.certs;
     rotationHistory = data.history;
+    rootKeyStatus = data.rootKeyStatus || null;
     renderDashboard();
     
-    // Set status to active/connected
-    document.querySelector('.status-indicator').classList.add('active');
-    document.querySelector('.status-text').textContent = 'Connected to Live Stream';
+    // Set stream status to active/connected
+    document.querySelector('.system-status .status-indicator').classList.add('active');
+    document.querySelector('.system-status .status-text').textContent = 'Connected to Live Stream';
   } catch (err) {
     console.error('Error loading initial status:', err);
-    document.querySelector('.status-indicator').classList.remove('active');
-    document.querySelector('.status-text').textContent = 'API Connection Error';
+    document.querySelector('.system-status .status-indicator').classList.remove('active');
+    document.querySelector('.system-status .status-text').textContent = 'API Connection Error';
   }
 }
 
@@ -285,7 +342,9 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('int-ca-card')?.addEventListener('click', () => toggleDetails('int-details'));
   document.getElementById('leaf-cert-card')?.addEventListener('click', () => toggleDetails('leaf-details'));
   document.getElementById('rotate-btn')?.addEventListener('click', triggerRotation);
+  document.getElementById('hsm-status-pill')?.addEventListener('click', refreshHsmStatus);
 
   loadStatus();
   connectSSE();
+  setInterval(refreshHsmStatus, 5000);
 });

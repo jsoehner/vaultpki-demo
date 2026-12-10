@@ -108,6 +108,10 @@ cert_signing_key
 crl_signing_key
 EOF
 
+mkdir -p "${HSM_ROOT_DIR}"
+printf '{"hsmOnline":true,"keyLabel":"%s","updatedAt":"%s"}\n' "$KEY_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${HSM_ROOT_DIR}/hsm-status.json"
+chmod 644 "${HSM_ROOT_DIR}/hsm-status.json" 2>/dev/null || true
+
 echo "[1/4] Signing Intermediate CA CSR directly on the Identiv HSM..."
 "$CERTTOOL_BIN" --generate-certificate \
     --provider "$PKCS11_LIB" \
@@ -153,6 +157,8 @@ docker exec -e "VAULT_ADDR=${VAULT_ADDR_IN_CONTAINER}" -e "VAULT_TOKEN=${CEREMON
 echo "[4/4] Cleaning up ephemeral ceremony token..."
 rm -f "$TOKEN_FILE"
 unset CEREMONY_TOKEN
+printf '{"hsmOnline":false,"keyLabel":"%s","updatedAt":"%s"}\n' "$KEY_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${HSM_ROOT_DIR}/hsm-status.json"
+chmod 644 "${HSM_ROOT_DIR}/hsm-status.json" 2>/dev/null || true
 
 echo ""
 echo "============================================================"

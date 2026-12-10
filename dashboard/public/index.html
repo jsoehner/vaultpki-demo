@@ -28,9 +28,15 @@
         <p class="subtitle">Real-time Automated Certificate Lifecycle & Rotation</p>
       </div>
     </div>
-    <div class="system-status">
-      <span class="status-indicator active"></span>
-      <span class="status-text">Connected to Live Stream</span>
+    <div class="header-status-group">
+      <button id="hsm-status-pill" class="hsm-status-pill status-checking" type="button" title="Click to re-check Root Key / HSM availability">
+        <span id="hsm-status-dot" class="status-indicator"></span>
+        <span id="hsm-status-text" class="status-text">Checking Root Key (HSM)...</span>
+      </button>
+      <div class="system-status">
+        <span class="status-indicator active"></span>
+        <span class="status-text">Connected to Live Stream</span>
+      </div>
     </div>
   </header>
 
@@ -43,8 +49,12 @@
       </div>
       <div class="chain-flow">
         <div class="chain-node root-node" id="root-ca-card">
-          <div class="node-badge">Root CA</div>
+          <div class="node-badge-row">
+            <div class="node-badge">Root CA</div>
+            <span id="root-hsm-badge" class="hsm-node-badge hsm-offline">Checking HSM...</span>
+          </div>
           <h3 id="root-cn">Loading Root CA...</h3>
+          <div id="root-hsm-detail" class="hsm-node-detail"></div>
           <div class="node-meta">
             <span class="label">Serial:</span> <span id="root-serial" class="mono">--</span>
           </div>

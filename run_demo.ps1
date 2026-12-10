@@ -236,7 +236,7 @@ if ($forceReinit) {
     Remove-Item -Path "certs/*" -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "agent/roleid", "agent/secretid" -Force -ErrorAction SilentlyContinue
 }
-New-Item -ItemType Directory -Force -Path "certs/ceremony" | Out-Null
+New-Item -ItemType Directory -Force -Path "certs/ceremony", "hsm-root" | Out-Null
 
 Write-Host "Spinning up the Vault PKI stack..." -ForegroundColor Yellow
 Invoke-Compose up -d

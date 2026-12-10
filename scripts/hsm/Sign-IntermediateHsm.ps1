@@ -76,6 +76,9 @@ try {
         "crl_signing_key"
     ) | Set-Content -Path $tmplFile -Encoding ASCII
 
+    New-Item -ItemType Directory -Force -Path $script:HsmRootDir | Out-Null
+    @{ hsmOnline = $true; keyLabel = $KeyLabel; updatedAt = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $script:HsmRootDir "hsm-status.json") -Encoding UTF8
+
     Write-Host "[1/4] Signing Intermediate CA CSR directly on the Identiv HSM..." -ForegroundColor Yellow
     & $certtool --generate-certificate --provider $pkcs11Lib --load-request $CsrPath --load-ca-certificate $RootCert --load-ca-privkey $privKeyUri --template $tmplFile --hash sha384 --outfile $intermediateCert
     if ($LASTEXITCODE -ne 0) { throw "certtool sign-intermediate failed with exit code $LASTEXITCODE" }
@@ -112,6 +115,7 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to import signed intermediate certifica
 Write-Host "[4/4] Cleaning up ephemeral ceremony token..." -ForegroundColor Yellow
 Remove-Item -Path $tokenFile -Force -ErrorAction SilentlyContinue
 $ceremonyToken = $null
+@{ hsmOnline = $false; keyLabel = $KeyLabel; updatedAt = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $script:HsmRootDir "hsm-status.json") -Encoding UTF8
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
