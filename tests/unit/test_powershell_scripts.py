@@ -8,6 +8,10 @@ SCRIPTS = [
     os.path.join("scripts", "pki", "watch-rotation.ps1"),
     os.path.join("scripts", "pki", "check-cert.ps1"),
     os.path.join("scripts", "pki", "setup-pki.ps1"),
+    os.path.join("scripts", "hsm", "HsmCommon.ps1"),
+    os.path.join("scripts", "hsm", "Init-HsmRoot.ps1"),
+    os.path.join("scripts", "hsm", "Sign-IntermediateHsm.ps1"),
+    os.path.join("scripts", "hsm", "Generate-RootCrlHsm.ps1"),
 ]
 
 def test_powershell_scripts_exist():
@@ -57,3 +61,7 @@ def test_run_demo_ps1_content():
     assert "Invoke-Compose up -d" in content
     assert "http://127.0.0.1:8080" in content
     assert "https://127.0.0.1:8443" in content
+    assert "PKI_ROOT_MODE" in content
+    assert "external-hsm" in content
+    assert "Sign-IntermediateHsm.ps1" in content
+    assert "Init-HsmRoot.ps1" in content
