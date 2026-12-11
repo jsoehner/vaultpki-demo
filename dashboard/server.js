@@ -7,10 +7,21 @@ const { getCertDetails } = require('./lib/cert_manager');
 const PORT = process.env.PORT || 8080;
 const CERT_PATH = process.env.CERT_PATH || path.join(__dirname, 'certs', 'test.example.com.crt');
 const HSM_ROOT_DIR = process.env.HSM_ROOT_DIR || path.join(__dirname, 'hsm-root');
+const HSM_BRIDGE_URL_FILE = process.env.HSM_BRIDGE_URL_FILE || path.join(__dirname, 'bridge', 'bridge-url');
+const HSM_BRIDGE_TOKEN_FILE = process.env.HSM_BRIDGE_TOKEN_FILE || path.join(__dirname, 'bridge', 'bridge-token');
 const VAULT_ADDR = process.env.VAULT_ADDR || '';
 const PKI_ROOT_MODE = process.env.PKI_ROOT_MODE || '';
 const SIGNAL_FILE = path.join(__dirname, 'signal.txt');
 const MAX_SSE_CLIENTS = 50;
+const ALLOWED_CONTROL_ACTIONS = new Set([
+  'stop-leaf',
+  'start-leaf',
+  'rotate-leaf',
+  'stop-intermediate',
+  'start-intermediate',
+  'resume-hsm',
+  'hsm-key-change',
+]);
 
 // Never fall back to a hardcoded static credential (CWE-798)
 const API_KEY = process.env.DASHBOARD_API_KEY || crypto.randomBytes(32).toString('hex');
@@ -225,17 +236,26 @@ async function getRootKeyStatus(options = {}) {
     (vaultHasInternalRoot === null && (Boolean(hsmMeta.HSM_KEY_LABEL) || Boolean(statusFile)));
 
   if (isExternalHsm) {
-    const hsmOnline = Boolean(statusFile && statusFile.hsmOnline === true);
+    const hsmInserted = Boolean(statusFile && statusFile.hsmInserted === true);
+    const hsmOnline = Boolean(statusFile && (statusFile.hsmOnline === true || statusFile.hsmInserted === true));
+    const keyLabel = hsmMeta.HSM_KEY_LABEL || (statusFile && statusFile.keyLabel) || null;
+    const tokenSerial = hsmMeta.HSM_TOKEN_SERIAL || (statusFile && statusFile.tokenSerial) || null;
     return {
       mode: 'external-hsm',
       online: hsmOnline,
+      hsmInserted,
       availableToVault: false,
-      label: hsmOnline ? 'HSM Root Key: ONLINE' : 'HSM Root Key: OFFLINE',
+      label: hsmInserted
+        ? 'HSM Root Key: ONLINE (Token Inserted)'
+        : (hsmOnline ? 'HSM Root Key: ONLINE' : 'HSM Root Key: OFFLINE'),
       detail: hsmOnline
-        ? `Identiv HSM attached for ceremony (${hsmMeta.HSM_KEY_LABEL || 'SmartCard-HSM'}). Unplug after signing.`
-        : `Offline / Air-Gapped (${hsmMeta.HSM_KEY_LABEL || 'External HSM'}). Vault holds pki_int/ only and cannot reissue Root CA.`,
-      hsmKeyLabel: hsmMeta.HSM_KEY_LABEL || (statusFile && statusFile.keyLabel) || null,
-      hsmTokenSerial: hsmMeta.HSM_TOKEN_SERIAL || (statusFile && statusFile.tokenSerial) || null,
+        ? `Identiv HSM detected (${keyLabel || 'SmartCard-HSM'}${tokenSerial ? `, S/N ${tokenSerial}` : ''}). Ready for ceremony; unplug when done.`
+        : `Offline / Air-Gapped (${keyLabel || 'External HSM'}). Vault holds pki_int/ only and cannot reissue Root CA.`,
+      hsmKeyLabel: keyLabel,
+      hsmTokenSerial: tokenSerial,
+      readerName: (statusFile && statusFile.readerName) || null,
+      keyLabels: (statusFile && Array.isArray(statusFile.keyLabels)) ? statusFile.keyLabels : [],
+      pinTriesLeft: (statusFile && typeof statusFile.pinTriesLeft === 'number') ? statusFile.pinTriesLeft : null,
       checkedAt: new Date().toISOString(),
     };
   }
@@ -250,6 +270,115 @@ async function getRootKeyStatus(options = {}) {
     hsmTokenSerial: null,
     checkedAt: new Date().toISOString(),
   };
+}
+
+function readBridgeToken(tokenFile = HSM_BRIDGE_TOKEN_FILE) {
+  if (process.env.HSM_BRIDGE_TOKEN) {
+    return process.env.HSM_BRIDGE_TOKEN.trim();
+  }
+  try {
+    if (fs.existsSync(tokenFile)) {
+      return fs.readFileSync(tokenFile, 'utf8').trim();
+    }
+  } catch {
+    // Ignore unreadable token file
+  }
+  return '';
+}
+
+function readBridgeUrl(urlFile = HSM_BRIDGE_URL_FILE) {
+  if (process.env.HSM_BRIDGE_URL) {
+    return process.env.HSM_BRIDGE_URL.trim();
+  }
+  try {
+    if (fs.existsSync(urlFile)) {
+      return fs.readFileSync(urlFile, 'utf8').trim();
+    }
+  } catch {
+    // Ignore unreadable URL file
+  }
+  return '';
+}
+
+function callHsmBridge(method, bridgePath, bodyObj = null, options = {}) {
+  const baseUrl = options.bridgeUrl || readBridgeUrl(options.bridgeUrlFile);
+  const token = options.bridgeToken || readBridgeToken(options.bridgeTokenFile);
+
+  return new Promise((resolve, reject) => {
+    if (!baseUrl) {
+      return reject(Object.assign(new Error('Host HSM Bridge not running'), { code: 'ENOENT' }));
+    }
+    let parsed;
+    try {
+      parsed = new URL(bridgePath, baseUrl);
+    } catch (err) {
+      return reject(err);
+    }
+
+    const payload = bodyObj ? JSON.stringify(bodyObj) : null;
+    const headers = { 'X-Bridge-Token': token };
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
+
+    const req = http.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || 80,
+        path: parsed.pathname + parsed.search,
+        method,
+        headers,
+        timeout: 8000,
+      },
+      (resp) => {
+        let chunks = '';
+        resp.on('data', (d) => {
+          chunks += d;
+        });
+        resp.on('end', () => {
+          try {
+            resolve({ statusCode: resp.statusCode || 200, data: JSON.parse(chunks || '{}') });
+          } catch {
+            resolve({ statusCode: resp.statusCode || 500, data: { success: false, error: 'Invalid bridge response' } });
+          }
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Bridge request timed out'));
+    });
+    req.on('error', reject);
+    if (payload) {
+      req.write(payload);
+    }
+    req.end();
+  });
+}
+
+function readJsonBody(req, maxBytes = 8192) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    let body = '';
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      body += chunk.toString('utf8');
+    });
+    req.on('end', () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
 }
 
 function createAppServer(options = {}) {
@@ -336,6 +465,66 @@ function createAppServer(options = {}) {
           systemTime: new Date().toISOString(),
         }));
       });
+      return;
+    }
+
+    // API Control Panel State Endpoint (proxies to host HSM & lifecycle bridge)
+    if (pathname === '/api/control/state' && req.method === 'GET') {
+      if (!isAuthorized(req, { apiKey, sessionToken })) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+        return;
+      }
+      callHsmBridge('GET', '/bridge/state', null, options)
+        .then(({ statusCode, data }) => {
+          res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(data));
+        })
+        .catch(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            bridgeAvailable: false,
+            hsm: null,
+            containers: null,
+            job: null,
+            checkedAt: new Date().toISOString(),
+          }));
+        });
+      return;
+    }
+
+    // API Control Panel Action Endpoint (allowlisted actions only; PIN never logged)
+    if (pathname === '/api/control/action' && req.method === 'POST') {
+      if (!isAuthorized(req, { apiKey, sessionToken, requireCsrfHeader: true })) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Unauthorized' }));
+        return;
+      }
+      readJsonBody(req, 8192)
+        .then((body) => {
+          const action = typeof body.action === 'string' ? body.action.trim() : '';
+          if (!ALLOWED_CONTROL_ACTIONS.has(action)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: `Unsupported action: ${action}` }));
+            return null;
+          }
+          return callHsmBridge('POST', '/bridge/action', body, options);
+        })
+        .then((result) => {
+          if (!result) return;
+          res.writeHead(result.statusCode, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(result.data));
+        })
+        .catch((err) => {
+          const code = err && err.code === 'ENOENT' ? 503 : 400;
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: false,
+            error: code === 503
+              ? 'Host HSM & Lifecycle Bridge is not running. Start via ./run_demo.sh.'
+              : (err && err.message) || 'Invalid request',
+          }));
+        });
       return;
     }
 
@@ -463,9 +652,39 @@ function startCertWatcher() {
   });
 }
 
+function startHsmStatusWatcher() {
+  const statusPath = path.join(HSM_ROOT_DIR, 'hsm-status.json');
+  let lastRaw = '';
+  try {
+    if (fs.existsSync(statusPath)) {
+      lastRaw = fs.readFileSync(statusPath, 'utf8');
+    }
+  } catch {
+    // Ignore
+  }
+
+  fs.watchFile(statusPath, { interval: 1500 }, () => {
+    try {
+      const raw = fs.existsSync(statusPath) ? fs.readFileSync(statusPath, 'utf8') : '';
+      if (raw !== lastRaw) {
+        lastRaw = raw;
+        getRootKeyStatus().then((rootKeyStatus) => {
+          const payload = JSON.stringify({ type: 'hsm-status', rootKeyStatus });
+          sseClients.forEach((client) => {
+            client.write(`data: ${payload}\n\n`);
+          });
+        }).catch(() => {});
+      }
+    } catch {
+      // Ignore transient read errors
+    }
+  });
+}
+
 if (require.main === module) {
   initTracker();
   startCertWatcher();
+  startHsmStatusWatcher();
   const server = createAppServer();
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[Dashboard Backend] Running on http://0.0.0.0:${PORT}`);
@@ -485,5 +704,6 @@ module.exports = {
   createAppServer,
   SECURITY_HEADERS,
   ALLOWED_ORIGINS,
+  ALLOWED_CONTROL_ACTIONS,
   SESSION_COOKIE_NAME,
 };

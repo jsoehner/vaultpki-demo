@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
   <div id="toast" class="toast-notification">
@@ -41,6 +41,77 @@
   </header>
 
   <main class="dashboard-grid">
+    <!-- Interactive PKI & HSM Control Panel -->
+    <section class="card control-panel-card">
+      <div class="card-header-actions">
+        <div>
+          <h2>PKI Operations &amp; Offline HSM Control Panel</h2>
+          <p class="panel-subtitle">Live SmartCard-HSM insertion detection, Day-2 stack lifecycle, and Day-1 offline Root CA key-change ceremonies</p>
+        </div>
+        <span id="bridge-status-badge" class="counter">Connecting to Host Bridge...</span>
+      </div>
+
+      <div class="service-status-grid">
+        <div class="service-pill" id="svc-hsm">
+          <span class="svc-dot offline" id="svc-hsm-dot"></span>
+          <div class="svc-info">
+            <span class="svc-name">Identiv SmartCard-HSM</span>
+            <span class="svc-state mono" id="svc-hsm-state">UNPLUGGED (AIR-GAPPED)</span>
+          </div>
+        </div>
+        <div class="service-pill" id="svc-vault">
+          <span class="svc-dot" id="svc-vault-dot"></span>
+          <div class="svc-info">
+            <span class="svc-name">Intermediate CA (Vault pki_int/)</span>
+            <span class="svc-state mono" id="svc-vault-state">CHECKING...</span>
+          </div>
+        </div>
+        <div class="service-pill" id="svc-agent">
+          <span class="svc-dot" id="svc-agent-dot"></span>
+          <div class="svc-info">
+            <span class="svc-name">Leaf Rotation (Vault Agent)</span>
+            <span class="svc-state mono" id="svc-agent-state">CHECKING...</span>
+          </div>
+        </div>
+        <div class="service-pill" id="svc-nginx">
+          <span class="svc-dot" id="svc-nginx-dot"></span>
+          <div class="svc-info">
+            <span class="svc-name">NGINX HTTPS (:8443)</span>
+            <span class="svc-state mono" id="svc-nginx-state">CHECKING...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-groups">
+        <div class="control-group">
+          <div class="control-group-title">Day-2 Operations <span class="group-tag tag-day2">No HSM Required</span></div>
+          <div class="control-btn-row">
+            <button id="btn-resume-hsm" class="ctrl-btn btn-primary" type="button">▶ Resume / Start HSM-Backed Vault</button>
+            <button id="btn-toggle-leaf" class="ctrl-btn btn-warning" type="button">⏹ Stop Leaf Rotation Demo</button>
+            <button id="btn-toggle-int" class="ctrl-btn btn-danger" type="button">⏹ Stop Intermediate CA</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="control-group-title">Day-1 / Offline Root CA Ceremony <span class="group-tag tag-day1">Physical HSM + PIN</span></div>
+          <div class="control-btn-row">
+            <button id="btn-hsm-key-change" class="ctrl-btn btn-hsm-locked" type="button" disabled title="Insert your physical Identiv SmartCard-HSM token to enable">
+              🔒 Insert Identiv HSM Token to Change Offline Root Key
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ceremony-console" class="ceremony-console">
+        <div class="console-header">
+          <span class="mono">Operation Console</span>
+          <span id="job-status-badge" class="job-badge idle">IDLE</span>
+        </div>
+        <div id="job-banner" class="job-banner hidden"></div>
+        <pre id="job-log-output" class="console-output">Ready. Insert your Identiv SmartCard-HSM at any time for automatic detection, or use Day-2 controls above.</pre>
+      </div>
+    </section>
+
     <!-- Active trust chain visualizer -->
     <section class="card chain-card">
       <div class="card-header-actions">
@@ -70,8 +141,11 @@
           <div class="connector-line"></div>
           <div class="connector-arrow">▼</div>
         </div>
-        <div class="chain-node intermediate-node" id="int-ca-card">
-          <div class="node-badge">Intermediate CA</div>
+        <div class="chain-node intermediate-node node-online" id="int-ca-card">
+          <div class="node-badge-row">
+            <div class="node-badge">Intermediate CA</div>
+            <span id="int-status-badge" class="hsm-node-badge hsm-online">ONLINE</span>
+          </div>
           <h3 id="int-cn">Loading Intermediate...</h3>
           <div class="node-meta">
             <span class="label">Serial:</span> <span id="int-serial" class="mono">--</span>
@@ -88,8 +162,11 @@
           <div class="connector-line"></div>
           <div class="connector-arrow">▼</div>
         </div>
-        <div class="chain-node leaf-node active-node" id="leaf-cert-card">
-          <div class="node-badge">Leaf Certificate</div>
+        <div class="chain-node leaf-node active-node node-online" id="leaf-cert-card">
+          <div class="node-badge-row">
+            <div class="node-badge">Leaf Certificate (NGINX)</div>
+            <span id="leaf-status-badge" class="hsm-node-badge hsm-online">ONLINE</span>
+          </div>
           <h3 id="leaf-cn">test.example.com</h3>
           <div class="node-meta">
             <span class="label">Serial:</span> <span id="leaf-serial" class="mono">--</span>
@@ -169,7 +246,60 @@
       </div>
     </section>
   </main>
+
+  <!-- Offline Root CA Key-Change Ceremony Modal -->
+  <div id="key-change-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">🔐 Offline Root CA Key-Change Ceremony</h2>
+        <button id="modal-close-btn" class="modal-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-hsm-summary">
+          <div><span class="detail-label">Reader:</span> <span id="modal-hsm-reader" class="mono">--</span></div>
+          <div><span class="detail-label">Token Serial:</span> <span id="modal-hsm-serial" class="mono">--</span></div>
+          <div><span class="detail-label">PIN Retries Left:</span> <span id="modal-hsm-retries" class="mono">--</span></div>
+          <div><span class="detail-label">Existing Keys on HSM:</span> <span id="modal-hsm-keys" class="mono">--</span></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Ceremony Scope</label>
+          <label class="radio-option">
+            <input type="radio" name="ceremony-mode" value="new-root" checked>
+            <span>
+              <strong>Full Root CA + Intermediate CA Key Change</strong>
+              <small>Generates a NEW non-exportable ECC P-384 Root CA on the HSM, wipes Vault, signs a fresh pki_int/ SubCA, and restarts NGINX leaf rotation.</small>
+            </span>
+          </label>
+          <label class="radio-option">
+            <input type="radio" name="ceremony-mode" value="rotate-subca">
+            <span>
+              <strong>Rotate Intermediate CA Only (Keep Existing HSM Root)</strong>
+              <small>Keeps your existing HSM Root trust anchor, wipes Vault, signs a fresh pki_int/ SubCA, and restarts NGINX leaf rotation.</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="modal-key-label">HSM Root CA Key Label</label>
+          <input id="modal-key-label" class="form-input mono" type="text" autocomplete="off" spellcheck="false" placeholder="vaultpki-demo-root-p384-v2">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="modal-hsm-pin">Identiv SmartCard-HSM User PIN</label>
+          <input id="modal-hsm-pin" class="form-input mono" type="password" autocomplete="off" placeholder="Enter User PIN (never logged or saved)">
+          <small class="form-hint">PIN is passed strictly in memory to the host PKCS#11 signing process and cleared immediately.</small>
+        </div>
+
+        <div id="modal-error" class="modal-error hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="modal-cancel-btn" class="ctrl-btn btn-secondary" type="button">Cancel</button>
+        <button id="modal-submit-btn" class="ctrl-btn btn-hsm-ready" type="button">🚀 Execute Ceremony &amp; Restart NGINX Demo</button>
+      </div>
+    </div>
+  </div>
   
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

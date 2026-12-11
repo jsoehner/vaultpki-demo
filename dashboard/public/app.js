@@ -1,6 +1,8 @@
 let certsData = [];
 let rotationHistory = [];
 let rootKeyStatus = null;
+let controlState = null;
+let lastJobStatus = 'idle';
 let expirationTime = null;
 let timerInterval = null;
 
@@ -37,12 +39,269 @@ function toggleDetails(id) {
 }
 
 // Show toast notification
-function showToast() {
+function showToast(message) {
   const toast = document.getElementById('toast');
+  const toastText = toast?.querySelector('.toast-text');
+  if (toastText && message) {
+    toastText.textContent = message;
+  }
   toast.classList.add('show');
   setTimeout(() => {
     toast.classList.remove('show');
   }, 4000);
+}
+
+function setServicePill(dotId, stateId, statusText, mode) {
+  const dot = document.getElementById(dotId);
+  const state = document.getElementById(stateId);
+  if (dot) {
+    dot.classList.remove('online', 'offline', 'warn');
+    dot.classList.add(mode);
+  }
+  if (state) {
+    state.textContent = statusText;
+  }
+}
+
+function renderControlPanel(state) {
+  const bridgeBadge = document.getElementById('bridge-status-badge');
+  const btnResume = document.getElementById('btn-resume-hsm');
+  const btnLeaf = document.getElementById('btn-toggle-leaf');
+  const btnInt = document.getElementById('btn-toggle-int');
+  const btnHsmKey = document.getElementById('btn-hsm-key-change');
+  const jobBadge = document.getElementById('job-status-badge');
+  const jobBanner = document.getElementById('job-banner');
+  const logOut = document.getElementById('job-log-output');
+
+  if (!state || !state.bridgeAvailable) {
+    if (bridgeBadge) bridgeBadge.textContent = 'Host Bridge Offline (Read-Only Monitor)';
+    [btnResume, btnLeaf, btnInt, btnHsmKey].forEach((b) => { if (b) b.disabled = true; });
+    return;
+  }
+
+  if (bridgeBadge) bridgeBadge.textContent = 'Host Bridge Connected';
+
+  const hsm = state.hsm || {};
+  const containers = state.containers || {};
+  const job = state.job || {};
+  const busy = Boolean(job.running);
+
+  // 1. Live Identiv SmartCard-HSM presence
+  const hsmInserted = Boolean(hsm.hsmInserted);
+  if (hsmInserted) {
+    const retriesTxt = typeof hsm.pinTriesLeft === 'number' ? ` · ${hsm.pinTriesLeft} PIN tries` : '';
+    const serialTxt = hsm.tokenSerial ? `S/N ${hsm.tokenSerial}` : 'Token Inserted';
+    setServicePill('svc-hsm-dot', 'svc-hsm-state', `INSERTED (${serialTxt}${retriesTxt})`, 'online');
+  } else {
+    setServicePill('svc-hsm-dot', 'svc-hsm-state', 'UNPLUGGED (AIR-GAPPED)', 'offline');
+  }
+
+  // 2. Container states
+  const vaultRunning = containers.vault === 'running';
+  const agentRunning = containers.agent === 'running';
+  const nginxRunning = containers.nginx === 'running';
+  const leafRunning = agentRunning && nginxRunning;
+
+  setServicePill('svc-vault-dot', 'svc-vault-state', vaultRunning ? 'RUNNING' : (containers.vault || 'STOPPED').toUpperCase(), vaultRunning ? 'online' : 'offline');
+  setServicePill('svc-agent-dot', 'svc-agent-state', agentRunning ? 'RUNNING' : (containers.agent || 'STOPPED').toUpperCase(), agentRunning ? 'online' : 'offline');
+  setServicePill('svc-nginx-dot', 'svc-nginx-state', nginxRunning ? 'RUNNING' : (containers.nginx || 'STOPPED').toUpperCase(), nginxRunning ? 'online' : 'offline');
+
+  // Update PKI Trust Chain Hierarchy node online/offline visual states
+  const updateChainNodeState = (cardId, badgeId, online, onlineText, offlineText) => {
+    const card = document.getElementById(cardId);
+    const badge = document.getElementById(badgeId);
+    if (card) {
+      card.classList.toggle('node-online', online);
+      card.classList.toggle('node-offline', !online);
+    }
+    if (badge) {
+      badge.classList.toggle('hsm-online', online);
+      badge.classList.toggle('hsm-offline', !online);
+      badge.textContent = online ? onlineText : offlineText;
+    }
+  };
+  updateChainNodeState('int-ca-card', 'int-status-badge', vaultRunning, 'ONLINE', 'OFFLINE');
+  updateChainNodeState('leaf-cert-card', 'leaf-status-badge', leafRunning, 'ONLINE', nginxRunning ? 'ROTATION PAUSED' : 'OFFLINE');
+
+  // 3. Day-2 buttons
+  if (btnResume) {
+    btnResume.disabled = busy;
+    btnResume.textContent = vaultRunning
+      ? '↻ Re-Unseal / Resume HSM-Backed Vault'
+      : '▶ Start / Resume HSM-Backed Vault';
+  }
+  if (btnLeaf) {
+    btnLeaf.disabled = busy;
+    btnLeaf.dataset.action = leafRunning ? 'stop-leaf' : 'start-leaf';
+    btnLeaf.textContent = leafRunning ? '⏹ Stop Leaf Rotation Demo' : '▶ Start Leaf Rotation Demo';
+    btnLeaf.classList.toggle('btn-warning', leafRunning);
+    btnLeaf.classList.toggle('btn-primary', !leafRunning);
+  }
+  if (btnInt) {
+    btnInt.disabled = busy;
+    btnInt.dataset.action = vaultRunning ? 'stop-intermediate' : 'start-intermediate';
+    btnInt.textContent = vaultRunning ? '⏹ Stop Intermediate CA' : '▶ Start Intermediate CA';
+    btnInt.classList.toggle('btn-danger', vaultRunning);
+    btnInt.classList.toggle('btn-primary', !vaultRunning);
+  }
+
+  // 4. Day-1 Offline Root CA Key-Change Button (reacts live to HSM insertion!)
+  if (btnHsmKey) {
+    btnHsmKey.disabled = busy || !hsmInserted;
+    btnHsmKey.classList.remove('btn-hsm-locked', 'btn-hsm-ready');
+    if (hsmInserted) {
+      btnHsmKey.classList.add('btn-hsm-ready');
+      btnHsmKey.textContent = '🔐 HSM Detected — Change Offline Root / SubCA Key (PIN)';
+      btnHsmKey.title = 'Identiv SmartCard-HSM detected! Click to enter PIN and perform key-change ceremony.';
+    } else {
+      btnHsmKey.classList.add('btn-hsm-locked');
+      btnHsmKey.textContent = '🔒 Insert Identiv HSM Token to Change Offline Root Key';
+      btnHsmKey.title = 'Insert your physical Identiv SmartCard-HSM token to enable.';
+    }
+  }
+
+  // 5. Ceremony Console & Job Status
+  if (jobBadge) {
+    const st = job.status || 'idle';
+    jobBadge.textContent = st.toUpperCase();
+    jobBadge.className = `job-badge ${st}`;
+  }
+  if (jobBanner) {
+    if (job.message && (job.status === 'completed' || job.status === 'failed')) {
+      jobBanner.textContent = job.message;
+      jobBanner.className = `job-banner ${job.status}`;
+    } else {
+      jobBanner.className = 'job-banner hidden';
+    }
+  }
+  if (logOut && Array.isArray(job.logs) && job.logs.length > 0) {
+    logOut.textContent = job.logs.join('\n');
+    logOut.scrollTop = logOut.scrollHeight;
+  }
+
+  // Refresh dashboard cert chain when a ceremony/start action finishes
+  if (lastJobStatus === 'running' && job.status === 'completed') {
+    showToast(job.message || 'Operation completed!');
+    loadStatus();
+    refreshHsmStatus();
+  }
+  lastJobStatus = job.status || 'idle';
+}
+
+async function refreshControlState() {
+  try {
+    const res = await fetch('/api/control/state', {
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'VaultPKI-Dashboard' },
+    });
+    if (res.ok) {
+      controlState = await res.json();
+      renderControlPanel(controlState);
+    }
+  } catch (err) {
+    console.error('Error refreshing control state:', err);
+  }
+}
+
+async function sendControlAction(action, extra = {}) {
+  try {
+    const res = await fetch('/api/control/action', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'VaultPKI-Dashboard',
+      },
+      body: JSON.stringify({ action, ...extra }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showToast(data.error || `Action '${action}' failed`);
+      return { ok: false, error: data.error || 'Action failed' };
+    }
+    refreshControlState();
+    return { ok: true, data };
+  } catch (err) {
+    showToast('Control action failed: ' + err.message);
+    return { ok: false, error: err.message };
+  }
+}
+
+function updateModalKeyLabelForMode() {
+  const modeInput = document.querySelector('input[name="ceremony-mode"]:checked');
+  const labelInput = document.getElementById('modal-key-label');
+  if (!modeInput || !labelInput || !controlState) return;
+  const mode = modeInput.value;
+  if (mode === 'new-root') {
+    labelInput.value = controlState.suggestedNewKeyLabel || 'vaultpki-demo-root-p384-v2';
+  } else {
+    const existing = (controlState.savedMeta && controlState.savedMeta.HSM_KEY_LABEL)
+      || (controlState.hsm && controlState.hsm.keyLabels && controlState.hsm.keyLabels[0])
+      || 'vaultpki-demo-root-p384';
+    labelInput.value = existing;
+  }
+}
+
+function openKeyChangeModal() {
+  if (!controlState || !controlState.hsm || !controlState.hsm.hsmInserted) {
+    showToast('Insert your physical Identiv SmartCard-HSM first.');
+    return;
+  }
+  const modal = document.getElementById('key-change-modal');
+  const hsm = controlState.hsm;
+  document.getElementById('modal-hsm-reader').textContent = hsm.readerName || 'Detected';
+  document.getElementById('modal-hsm-serial').textContent = hsm.tokenSerial || '--';
+  document.getElementById('modal-hsm-retries').textContent =
+    typeof hsm.pinTriesLeft === 'number' ? `${hsm.pinTriesLeft} tries left` : '--';
+  document.getElementById('modal-hsm-keys').textContent =
+    (hsm.keyLabels && hsm.keyLabels.length > 0) ? hsm.keyLabels.join(', ') : '(none)';
+  document.getElementById('modal-hsm-pin').value = '';
+  const errBox = document.getElementById('modal-error');
+  if (errBox) {
+    errBox.textContent = '';
+    errBox.classList.add('hidden');
+  }
+  updateModalKeyLabelForMode();
+  modal?.classList.remove('hidden');
+  document.getElementById('modal-hsm-pin')?.focus();
+}
+
+function closeKeyChangeModal() {
+  const modal = document.getElementById('key-change-modal');
+  const pinInput = document.getElementById('modal-hsm-pin');
+  if (pinInput) pinInput.value = '';
+  modal?.classList.add('hidden');
+}
+
+async function submitKeyChangeCeremony() {
+  const mode = document.querySelector('input[name="ceremony-mode"]:checked')?.value || 'new-root';
+  const keyLabel = (document.getElementById('modal-key-label')?.value || '').trim();
+  const pinInput = document.getElementById('modal-hsm-pin');
+  const pin = pinInput ? pinInput.value : '';
+  const errBox = document.getElementById('modal-error');
+
+  if (!keyLabel) {
+    if (errBox) { errBox.textContent = 'Please enter a valid HSM key label.'; errBox.classList.remove('hidden'); }
+    return;
+  }
+  if (!pin) {
+    if (errBox) { errBox.textContent = 'Please enter your SmartCard-HSM User PIN.'; errBox.classList.remove('hidden'); }
+    return;
+  }
+
+  const submitBtn = document.getElementById('modal-submit-btn');
+  if (submitBtn) submitBtn.disabled = true;
+
+  const result = await sendControlAction('hsm-key-change', { mode, keyLabel, pin });
+  if (pinInput) pinInput.value = '';
+  if (submitBtn) submitBtn.disabled = false;
+
+  if (!result.ok) {
+    if (errBox) { errBox.textContent = result.error || 'Failed to start ceremony.'; errBox.classList.remove('hidden'); }
+    return;
+  }
+  closeKeyChangeModal();
+  showToast('Offline Root CA Key-Change Ceremony started...');
 }
 
 // Force a manual certificate rotation
@@ -301,11 +560,15 @@ function connectSSE() {
   eventSource.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
-      if (data.type === 'rotation') {
+      if (data.type === 'hsm-status' && data.rootKeyStatus) {
+        rootKeyStatus = data.rootKeyStatus;
+        renderRootKeyStatus(rootKeyStatus);
+        refreshControlState();
+      } else if (data.type === 'rotation') {
         certsData = data.certs;
         rotationHistory = data.history;
         renderDashboard();
-        showToast();
+        showToast('Certificate Rotated Successfully!');
         
         // Visual feedback on rotate button loading reset
         const btn = document.getElementById('rotate-btn');
@@ -336,15 +599,61 @@ function connectSSE() {
   };
 }
 
+// Dynamically adapt card columns and scrollable panel heights to viewport on reload & resize
+function applyResponsiveLayout() {
+  const root = document.documentElement;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  let cols = 3;
+  if (w <= 820) cols = 1;
+  else if (w <= 1280) cols = 2;
+
+  const compact = h < 860 || w < 1100;
+  document.body.classList.toggle('compact-layout', compact);
+
+  const consoleMaxH = Math.max(96, Math.min(220, Math.round(h * 0.16)));
+  const logMaxH = Math.max(160, Math.min(420, Math.round(h * 0.34)));
+
+  root.style.setProperty('--grid-cols', String(cols));
+  root.style.setProperty('--console-max-h', `${consoleMaxH}px`);
+  root.style.setProperty('--log-max-h', `${logMaxH}px`);
+}
+
 // App Bootstrap
 window.addEventListener('DOMContentLoaded', () => {
+  applyResponsiveLayout();
+  window.addEventListener('resize', applyResponsiveLayout);
   document.getElementById('root-ca-card')?.addEventListener('click', () => toggleDetails('root-details'));
   document.getElementById('int-ca-card')?.addEventListener('click', () => toggleDetails('int-details'));
   document.getElementById('leaf-cert-card')?.addEventListener('click', () => toggleDetails('leaf-details'));
   document.getElementById('rotate-btn')?.addEventListener('click', triggerRotation);
-  document.getElementById('hsm-status-pill')?.addEventListener('click', refreshHsmStatus);
+  document.getElementById('hsm-status-pill')?.addEventListener('click', () => {
+    refreshHsmStatus();
+    refreshControlState();
+  });
+
+  // Control Panel action bindings
+  document.getElementById('btn-resume-hsm')?.addEventListener('click', () => sendControlAction('resume-hsm'));
+  document.getElementById('btn-toggle-leaf')?.addEventListener('click', (e) => {
+    const action = e.currentTarget.dataset.action || 'stop-leaf';
+    sendControlAction(action);
+  });
+  document.getElementById('btn-toggle-int')?.addEventListener('click', (e) => {
+    const action = e.currentTarget.dataset.action || 'stop-intermediate';
+    sendControlAction(action);
+  });
+  document.getElementById('btn-hsm-key-change')?.addEventListener('click', openKeyChangeModal);
+  document.getElementById('modal-close-btn')?.addEventListener('click', closeKeyChangeModal);
+  document.getElementById('modal-cancel-btn')?.addEventListener('click', closeKeyChangeModal);
+  document.getElementById('modal-submit-btn')?.addEventListener('click', submitKeyChangeCeremony);
+  document.querySelectorAll('input[name="ceremony-mode"]').forEach((el) => {
+    el.addEventListener('change', updateModalKeyLabelForMode);
+  });
 
   loadStatus();
+  refreshControlState();
   connectSSE();
-  setInterval(refreshHsmStatus, 5000);
+  setInterval(refreshHsmStatus, 4000);
+  setInterval(refreshControlState, 2000);
 });
