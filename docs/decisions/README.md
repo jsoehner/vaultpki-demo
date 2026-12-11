@@ -17,3 +17,4 @@ This directory documents the key architectural decisions made in the Vault PKI D
 | [ADR-012](0012-worker-isolation-policy.md) | Worker Isolation Policy | Accepted | 2026-09-05 |
 | [ADR-013](0013-security-remediation-and-defense-in-depth.md) | Application Security Remediation and Defense-in-Depth Hardening | Accepted | 2026-12-05 |
 | [ADR-014](0014-optional-external-identiv-hsm-root-ca.md) | Optional External Identiv HSM Root CA (Cross-Platform) | Accepted | 2026-12-10 |
+| [ADR-015](0015-interactive-pki-control-panel-and-host-hsm-bridge.md) | Interactive PKI Operations Control Panel & Host HSM Hardware Bridge | Accepted | 2026-12-11 |

@@ -27,17 +27,21 @@ A robust, scalable demonstration of automated **Public Key Infrastructure (PKI)*
      ```
    On launch (and on every subsequent run), the orchestrator asks whether you have an **existing external Root HSM** (such as an Identiv `uTrust Token Flex` / `SmartCard-HSM`) you would like to use. Users without an HSM simply press Enter (`N`) to run the standard internal Vault Root CA demo (ML-DSA-65 with RSA-4096 fallback).
 
-   When **External HSM Mode** is chosen, Vault **never creates a `pki/` Root CA mount** and never touches the Root private key. After the one-time signing ceremony, you **unplug the Identiv HSM** and can re-run the demo over and over (`./run_demo.sh` / `.\run_demo.ps1` -> option `1`, or `--resume` / `-Resume`) using only the existing HSM-signed `pki_int/` Intermediate CA—the physical HSM is **not needed again unless a Root/SubCA key change is required**.
+   When **External HSM Mode** is chosen, Vault **never creates a `pki/` Root CA mount** and never touches the Root private key. After the one-time signing ceremony, you **unplug the Identiv HSM** and can re-run the demo over and over (`./run_demo.sh` / `.\run_demo.ps1` -> option `3`, or `--resume` / `-Resume`) using only the existing HSM-signed `pki_int/` Intermediate CA—the physical HSM is **not needed again unless a Root/SubCA key change is required**.
 
 ### External HSM Root of Trust Lifecycle (Phase 1 Ceremony vs. Phase 2 HSM-Unplugged Operation)
 
 ![External Identiv HSM Root of Trust Lifecycle](docs/images/external-hsm-lifecycle.png)
 
-#### Live Dashboard: Interactive Root Key (HSM) Online / Offline Indicator
+#### Live Dashboard: Interactive PKI Operations Control Panel & HSM Insertion Detection
 
-| HSM Offline / Air-Gapped (Day-2 Operation) | HSM Online (Signing Ceremony Active) |
+| Control Panel (HSM Inserted & All Services Online) | Offline Root CA Key-Change PIN Ceremony Modal |
 | :---: | :---: |
-| ![Dashboard HSM Offline](docs/images/dashboard-hsm-offline.png) | ![Dashboard HSM Online](docs/images/dashboard-hsm-online.png) |
+| ![Dashboard Control Panel Online](docs/images/dashboard-control-panel-online.png) | ![Offline Root CA Key-Change Modal](docs/images/dashboard-key-change-modal.png) |
+
+| Leaf Rotation Paused / Taken Offline (Greyed-Out Node State) | HSM Offline / Air-Gapped (Day-2 Operation) |
+| :---: | :---: |
+| ![Dashboard Control Panel Offline Nodes](docs/images/dashboard-control-panel-offline-nodes.png) | ![Dashboard HSM Offline](docs/images/dashboard-hsm-offline.png) |
 
 ```mermaid
 flowchart TB
@@ -148,13 +152,13 @@ The demo environment consists of the following components:
 8. **Hamming Distance Utility**: Standalone Python module for validation logic (see [ADR-004](file://docs/decisions/0004-hamming-distance-python-utility.md)).
 9. **Automated UI Test Suite**: Puppeteer-based headless browser tests to verify UI responsiveness and SSE rotation triggers (see [ADR-005](file://docs/decisions/0005-interactive-rotation-and-puppeteer-testing.md)).
 
-For in-depth architectural choices, context, and consequences, see our latest Architecture Decision Records:
+For in-depth architectural choices, context, and consequences, see our latest 4 Architecture Decision Records:
+- [ADR-015: Interactive PKI Operations Control Panel & Host HSM Hardware Bridge](docs/decisions/0015-interactive-pki-control-panel-and-host-hsm-bridge.md) — Live Identiv SmartCard-HSM insertion detection, Day-2/Day-1 UI controls, offline/online node transitions, and PIN-protected key-change ceremonies via a localhost host bridge.
 - [ADR-014: Optional External Identiv HSM Root CA (Cross-Platform)](docs/decisions/0014-optional-external-identiv-hsm-root-ca.md) — Opt-in offline Identiv SmartCard-HSM Root CA ceremony across Linux, macOS, and Windows with Vault OSS limited to `pki_int/`.
 - [ADR-013: Application Security Remediation and Defense-in-Depth Hardening](docs/decisions/0013-security-remediation-and-defense-in-depth.md) — Dashboard auth, CSP/XSS hardening, container non-root execution, and script permission controls.
 - [ADR-012: Worker Isolation Policy](docs/decisions/0012-worker-isolation-policy.md) — Privilege separation isolating Docker socket operations from the web-facing dashboard.
-- [ADR-010: Cross-Platform Windows PowerShell Orchestration](docs/decisions/0010-cross-platform-powershell-orchestration.md) — Native PowerShell orchestration scripts matching Linux/macOS Bash workflows.
 
-Browse all 13 architectural decisions in [docs/decisions/README.md](docs/decisions/README.md) and the security evaluation in [docs/security/SECURITY_POSTURE.md](docs/security/SECURITY_POSTURE.md).
+Browse all 14 architectural decisions in [docs/decisions/README.md](docs/decisions/README.md) and the security evaluation in [docs/security/SECURITY_POSTURE.md](docs/security/SECURITY_POSTURE.md).
 
 ---
 
