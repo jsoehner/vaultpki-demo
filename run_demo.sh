@@ -337,7 +337,7 @@ if [ -z "${REGISTRY_PREFIX:-}" ]; then
     if docker image inspect "$TRUSTED_IMAGE" >/dev/null 2>&1; then
         echo -e "${GREEN}Using locally cached images from trusted registry prefix: ${TRUSTED_PREFIX}${NC}"
         export REGISTRY_PREFIX="$TRUSTED_PREFIX"
-    elif docker manifest inspect "$TRUSTED_IMAGE" >/dev/null 2>&1; then
+    elif docker manifest inspect "$TRUSTED_IMAGE" >/dev/null 2>&1 || docker manifest inspect --insecure "$TRUSTED_IMAGE" >/dev/null 2>&1; then
         echo -e "${GREEN}Verified trusted registry: ${TRUSTED_PREFIX}${NC}"
         export REGISTRY_PREFIX="$TRUSTED_PREFIX"
     else

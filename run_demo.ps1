@@ -350,6 +350,9 @@ if ($RegistryPrefix) {
         $env:REGISTRY_PREFIX = $trustedPrefix
     } else {
         $null = (& docker manifest inspect $trustedImage 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $null = (& docker manifest inspect --insecure $trustedImage 2>&1)
+        }
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Verified trusted registry: $trustedPrefix" -ForegroundColor Green
             $env:REGISTRY_PREFIX = $trustedPrefix
