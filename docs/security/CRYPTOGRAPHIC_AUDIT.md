@@ -55,7 +55,7 @@
 
 | Dependency Name | Version | Package URL (purl) | Status |
 |---|---|---|---|
-| `undici-types` | 8.13.1 | `pkg:npm/undici-types@8.13.1` | 🟡 Unassimilated (No upstream CBOM) |
+| `undici-types` | 8.14.1 | `pkg:npm/undici-types@8.14.1` | 🟡 Unassimilated (No upstream CBOM) |
 | `vaultpki-demo` | 1.1.0 | `pkg:npm/vaultpki-demo@1.1.0` | 🟡 Unassimilated (No upstream CBOM) |
 
 ### ⚛️ Post-Quantum Cryptography (PQC) Modernization Roadmap
