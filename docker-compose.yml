@@ -18,7 +18,7 @@ services:
       - no-new-privileges:true
 
   nginx:
-    image: ${REGISTRY_PREFIX:-}nginx:latest
+    image: ${REGISTRY_PREFIX:-}library/nginx:latest
     container_name: demo-nginx
     ports:
       - "127.0.0.1:8443:443"
@@ -68,7 +68,7 @@ services:
     entrypoint: ["vault", "agent", "-config=/vault/agent/agent-config.hcl", "-log-level=debug"]
 
   dashboard:
-    image: ${REGISTRY_PREFIX:-}node:alpine
+    image: ${REGISTRY_PREFIX:-}library/node:alpine
     container_name: vault-pki-dashboard
     user: "1000:1000"
     security_opt:
@@ -79,17 +79,20 @@ services:
       - ./certs:/usr/src/app/certs:z
       - ./dashboard:/usr/src/app:z
       - ./hsm-root:/usr/src/app/hsm-root:ro,z
+      - ./hsm-root/bridge:/usr/src/app/bridge:z
     environment:
       - PORT=8080
       - CERT_PATH=/usr/src/app/certs/test.example.com.crt
       - VAULT_ADDR=http://vault:8200
       - PKI_ROOT_MODE=${PKI_ROOT_MODE:-internal}
       - HSM_ROOT_DIR=/usr/src/app/hsm-root
+      - HSM_BRIDGE_URL_FILE=/usr/src/app/bridge/bridge-url
+      - HSM_BRIDGE_TOKEN_FILE=/usr/src/app/bridge/bridge-token
     working_dir: /usr/src/app
     command: node server.js
 
   worker:
-    image: ${REGISTRY_PREFIX:-}node:alpine
+    image: ${REGISTRY_PREFIX:-}library/node:alpine
     container_name: vault-pki-worker
     user: "1000:1000"
     security_opt:

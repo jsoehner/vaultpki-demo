@@ -27,6 +27,9 @@ $tokenFile = Join-Path $ceremonyDir "ceremony-token"
 if (-not (Test-Path $CsrPath)) {
     throw "Intermediate CSR not found at $CsrPath. Run vault-init in PKI_ROOT_MODE=external-hsm first."
 }
+if (-not (Test-Path $tokenFile)) {
+    throw "Ephemeral ceremony token not found at $tokenFile. Use '.\run_demo.ps1 -Resume' for Day-2 runs or '.\run_demo.ps1 -ReinitHsm' for a fresh ceremony."
+}
 if (-not (Test-Path $RootCert)) {
     throw "Public Root CA certificate not found at $RootCert. Run .\scripts\hsm\Init-HsmRoot.ps1 or pass -RootCert."
 }
@@ -99,22 +102,21 @@ Write-Host "[3/4] Importing signed Intermediate CA bundle into Vault (pki_int/).
 if (-not (Test-Path $tokenFile)) {
     throw "Ephemeral ceremony token not found at $tokenFile."
 }
-$ceremonyToken = (Get-Content -Path $tokenFile -Raw).Trim()
-
 $vaultCmd = @'
 set -e
+VAULT_TOKEN="$(tr -d '\r\n' < /vault/ceremony/ceremony-token)"
+export VAULT_TOKEN
 vault write pki_int/intermediate/set-signed certificate=@/vault/ceremony/intermediate-bundle.pem
 vault write pki_int/config/urls issuing_certificates="http://vault:8200/v1/pki_int/ca" crl_distribution_points="http://vault:8200/v1/pki_int/crl" ocsp_servers="http://vault:8200/v1/pki_int/ocsp"
 vault write pki_int/roles/web-server allowed_domains="example.com" allow_subdomains=true max_ttl=8760h key_type=ec key_bits=256 require_cn=true allow_ip_sans=true server_flag=true client_flag=false
 vault token revoke -self >/dev/null 2>&1 || true
 '@
 
-& docker exec -e "VAULT_ADDR=http://127.0.0.1:8200" -e "VAULT_TOKEN=$ceremonyToken" vault-pki-demo sh -c $vaultCmd
+& docker exec -e "VAULT_ADDR=http://127.0.0.1:8200" vault-pki-demo sh -c $vaultCmd
 if ($LASTEXITCODE -ne 0) { throw "Failed to import signed intermediate certificate into Vault." }
 
-Write-Host "[4/4] Cleaning up ephemeral ceremony token..." -ForegroundColor Yellow
-Remove-Item -Path $tokenFile -Force -ErrorAction SilentlyContinue
-$ceremonyToken = $null
+Write-Host "[4/4] Cleaning up ephemeral ceremony artifacts..." -ForegroundColor Yellow
+Remove-Item -Path $tokenFile, $CsrPath -Force -ErrorAction SilentlyContinue
 @{ hsmOnline = $false; keyLabel = $KeyLabel; updatedAt = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $script:HsmRootDir "hsm-status.json") -Encoding UTF8
 
 Write-Host ""

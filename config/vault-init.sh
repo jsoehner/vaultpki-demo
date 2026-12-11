@@ -116,7 +116,7 @@ path "pki_int/roles/web-server" {
 }
 EOF
         vault token create -field=token -policy=hsm-ceremony -ttl=15m -use-limit=5 > /vault/ceremony/ceremony-token
-        chmod 600 /vault/ceremony/ceremony-token 2>/dev/null || true
+        chmod 640 /vault/ceremony/ceremony-token 2>/dev/null || true
     else
         # Enable internal Root CA (default zero-hardware demo mode)
         vault secrets enable -path=pki pki || true

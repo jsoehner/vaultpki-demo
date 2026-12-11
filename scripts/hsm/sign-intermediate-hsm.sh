@@ -64,6 +64,13 @@ if [ ! -f "$CSR_PATH" ]; then
     exit 1
 fi
 
+if [ ! -f "$TOKEN_FILE" ]; then
+    echo "Error: Ephemeral ceremony token not found at ${TOKEN_FILE}." >&2
+    echo "If Vault is already initialized with an HSM-signed Intermediate CA, use './run_demo.sh --resume' (HSM not required)." >&2
+    echo "To sign a fresh Intermediate CA, run './run_demo.sh --reinit-hsm'." >&2
+    exit 1
+fi
+
 if [ ! -f "$ROOT_CERT" ]; then
     echo "Error: Public Root CA certificate not found at ${ROOT_CERT}." >&2
     echo "Run ./scripts/hsm/init-hsm-root.sh first, or pass --root-cert /path/to/root-ca.pem." >&2
@@ -135,11 +142,14 @@ if [ ! -f "$TOKEN_FILE" ]; then
     echo "Error: Ephemeral ceremony token not found at ${TOKEN_FILE}." >&2
     exit 1
 fi
-CEREMONY_TOKEN="$(tr -d '\r\n' < "$TOKEN_FILE")"
 
-docker exec -e "VAULT_ADDR=${VAULT_ADDR_IN_CONTAINER}" -e "VAULT_TOKEN=${CEREMONY_TOKEN}" \
+# Read the ceremony token inside the vault container (UID 100, owner of the token file)
+# so host UID mismatch never causes EACCES and VAULT_TOKEN is never exposed in argv/env.
+docker exec -e "VAULT_ADDR=${VAULT_ADDR_IN_CONTAINER}" \
     "$VAULT_CONTAINER" sh -c '
         set -e
+        VAULT_TOKEN="$(tr -d "\r\n" < /vault/ceremony/ceremony-token)"
+        export VAULT_TOKEN
         vault write pki_int/intermediate/set-signed certificate=@/vault/ceremony/intermediate-bundle.pem
         vault write pki_int/config/urls \
             issuing_certificates="http://vault:8200/v1/pki_int/ca" \
@@ -154,9 +164,8 @@ docker exec -e "VAULT_ADDR=${VAULT_ADDR_IN_CONTAINER}" -e "VAULT_TOKEN=${CEREMON
         vault token revoke -self >/dev/null 2>&1 || true
     '
 
-echo "[4/4] Cleaning up ephemeral ceremony token..."
-rm -f "$TOKEN_FILE"
-unset CEREMONY_TOKEN
+echo "[4/4] Cleaning up ephemeral ceremony artifacts..."
+rm -f "$TOKEN_FILE" "$CSR_PATH"
 printf '{"hsmOnline":false,"keyLabel":"%s","updatedAt":"%s"}\n' "$KEY_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${HSM_ROOT_DIR}/hsm-status.json"
 chmod 644 "${HSM_ROOT_DIR}/hsm-status.json" 2>/dev/null || true
 
